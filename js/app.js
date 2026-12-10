@@ -4,6 +4,7 @@
   const E = window.PadEngine;
   const ROWS = window.PAD_MONS || [];
   const META = window.PAD_META || {};
+  const ENV = window.PAD_ENV || { templates: [], newest: 0 };
   const { ATTR, TYPE_NAME, AWK } = E;
   const $ = (s, el) => (el || document).querySelector(s);
   const byId = new Map(ROWS.map((r) => [r[0], r]));
@@ -66,7 +67,8 @@
         const img = el.querySelector('.img');
         if (!img) return;
         img.style.backgroundImage = 'url("' + url + '")';
-        img.style.backgroundPosition = (col * 100 / 9) + '% ' + (rowi * 100 / 9) + '%';
+        img.style.backgroundSize = '1024% 1024%';
+        img.style.backgroundPosition = (col * 100 / 9.24) + '% ' + (rowi * 100 / 9.24) + '%';
         img.classList.add('ok');
       });
     });
@@ -74,11 +76,11 @@
 
   // ---------- settings (AI画像) ----------
   const SKEY = 'padfusion.settings.v1';
-  const settings = Object.assign({ ai: true, provider: 'pollinations', openaiKey: '' }, store.get(SKEY, {}));
+  const settings = Object.assign({ mode: 'fusion', provider: 'pollinations', openaiKey: '', geminiKey: '', geminiModel: 'gemini-2.5-flash-image', dailyLimit: 10 }, store.get(SKEY, {}));
   const saveSettings = () => store.set(SKEY, settings);
 
   // ---------- pickers ----------
-  const state = { A: null, B: null, result: null, variant: 0, tab: 0, aiNonce: 0, aiLoaded: false, aiCors: false };
+  const state = { A: null, B: null, result: null, variant: 0, tab: 0, aiNonce: 0, aiLoaded: false, aiCors: false, aiTried: false, mode: 'fusion', fusionCanvas: null, fusionToken: 0 };
   const pickers = {};
   const TYPE_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
@@ -129,7 +131,7 @@
   const NAMEKEY = new Array(ROWS.length);
   const nameKey = (i) => NAMEKEY[i] || (NAMEKEY[i] = kata2hira(E.coreName(ROWS[i][1]).normalize('NFKC').replace(/^[^\p{L}\p{N}]+/u, '')));
   const isMaterial = (r) => [r[6], r[7], r[8]].filter((t) => t >= 0).every((t) => E.MATERIAL_TYPES.has(t));
-  const book = { el: null, side: 'A', q: '', attrs: new Set(), type: 0, rar: 0, ult: false, mat: false, sort: 'id', dir: -1, list: [], shown: 0, tmp: null, tio: null, sio: null };
+  const book = { el: null, side: 'A', q: '', attrs: new Set(), type: 0, rar: 0, ult: false, mat: false, assist: 'all', sort: 'id', dir: -1, list: [], shown: 0, tmp: null, tio: null, sio: null };
   const PAGE = 72;
 
   function buildBook() {
@@ -139,6 +141,7 @@
       '<div class="bk-head"><div class="bk-title">📖 モンスターBOOK<small class="bk-side"></small></div><button type="button" class="bk-close" aria-label="閉じる">✕</button></div>' +
       '<div class="bk-tools">' +
       '<input class="bk-search search" type="search" placeholder="名前・ID・ひらがなで検索" aria-label="キャラ検索" autocomplete="off">' +
+      '<div class="radios" role="radiogroup" aria-label="アシスト絞り込み">' + [['all', 'すべて'], ['yes', 'アシスト可'], ['no', 'アシスト不可'], ['wpn', '武器のみ']].map((x, i) => '<label class="rad"><input type="radio" name="bkAssist" value="' + x[0] + '"' + (i ? '' : ' checked') + '><span>' + x[1] + '</span></label>').join('') + '</div>' +
       '<div class="filters">' +
       '<select class="chip bk-sort" aria-label="並び替え">' + Object.keys(SORTS).map((k) => '<option value="' + k + '">' + SORTS[k][0] + '</option>').join('') + '</select>' +
       '<button type="button" class="chip bk-dir" aria-label="昇順・降順の切り替え"></button>' +
@@ -173,6 +176,7 @@
     $('.bk-rar', el).addEventListener('change', (e) => { book.rar = +e.target.value || 0; applyBook(); });
     $('.bk-ult', el).addEventListener('click', (e) => { book.ult = !book.ult; e.currentTarget.classList.toggle('on', book.ult); applyBook(); });
     $('.bk-mat', el).addEventListener('click', (e) => { book.mat = !book.mat; e.currentTarget.classList.toggle('on', book.mat); applyBook(); });
+    el.querySelectorAll('[name=bkAssist]').forEach((x) => x.addEventListener('change', () => { book.assist = x.value; applyBook(); }));
     $('.bk-close', el).addEventListener('click', closeBook);
     $('.bk-ok', el).addEventListener('click', confirmBook);
     grid.addEventListener('click', (e) => {
@@ -214,6 +218,9 @@
       if (book.type && r[6] !== book.type && r[7] !== book.type && r[8] !== book.type) continue;
       if (book.rar && r[9] < book.rar) continue;
       if (book.ult && !(r[15] & 1)) continue;
+      if (book.assist === 'yes' && !(r[15] & 4)) continue;
+      if (book.assist === 'no' && (r[15] & 4)) continue;
+      if (book.assist === 'wpn' && !(r[15] & 8)) continue;
       if (!book.mat && isMaterial(r)) continue;
       if (book.q && normAt(i).indexOf(book.q) < 0) continue;
       idx.push(i);
@@ -299,7 +306,105 @@
       '</svg>';
   }
 
-  // ---------- AI画像生成 ----------
+  // ---------- スプライト (覚醒/潜在/タイプのアイコン。外部CDN。読めなければ文字アイコンで代替) ----------
+  const SPRITE_BASE = [
+    'https://cdn.jsdelivr.net/gh/Mapaler/PADDashFormation@master/images/',
+    'https://raw.githubusercontent.com/Mapaler/PADDashFormation/master/images/',
+  ];
+  const spritePromises = {};
+  function loadSprite(name) {
+    if (!spritePromises[name]) {
+      spritePromises[name] = new Promise((res) => {
+        let i = 0;
+        const next = () => {
+          if (i >= SPRITE_BASE.length) { res(null); return; }
+          const url = SPRITE_BASE[i++] + name;
+          const img = new Image(); img.crossOrigin = 'anonymous';
+          img.onload = () => res({ url, img }); img.onerror = next; img.src = url;
+        };
+        next();
+      });
+    }
+    return spritePromises[name];
+  }
+  function initSprites() {
+    [['awoken.png', 'awoken'], ['icon-latent.png', 'latent'], ['type.png', 'type']].forEach(([f, k]) => loadSprite(f).then((s) => {
+      if (!s) return;
+      document.documentElement.style.setProperty('--sp-' + k, 'url("' + s.url + '")');
+      document.documentElement.classList.add('sp-' + k);
+    }));
+  }
+  const awIcon = (id, cls) => {
+    const a = AWK[id];
+    return '<span class="aw ' + (cls || '') + '" style="--i:' + id + '" title="' + esc(a ? a[0] : '覚醒' + id) + '"><i class="c-' + (a ? a[2] : 'misc') + '">' + esc(a ? a[1] : '?') + '</i></span>';
+  };
+  const typeIcon = (t) => '<span class="ty" style="--i:' + t + '" title="' + esc(TYPE_NAME[t] || '') + '"><i>' + esc((TYPE_NAME[t] || '').slice(0, 2)) + '</i></span>';
+  const latIcon = (id, w) => '<span class="lt w' + (w || 1) + '"><b style="--i:' + id + '"></b></span>';
+
+  // ---------- 合成① 図鑑フュージョン (図鑑のアイコン画像をブラウザ内で合成。無料・即時) ----------
+  const sheetImgs = {};
+  function loadSheetImg(n) {
+    if (!sheetImgs[n]) {
+      sheetImgs[n] = new Promise((res) => {
+        let i = 0;
+        const next = () => {
+          if (i >= SHEET_URLS.length) { res(null); return; }
+          const img = new Image(); img.crossOrigin = 'anonymous';
+          img.onload = () => res(img); img.onerror = next; img.src = SHEET_URLS[i++](n);
+        };
+        next();
+      });
+    }
+    return sheetImgs[n];
+  }
+  async function cardIcon(id) {
+    const img = await loadSheetImg(String(Math.ceil(id / 100)).padStart(3, '0'));
+    if (!img) return null;
+    const idx = (id - 1) % 100;
+    return { img, sx: (idx % 10) * 100, sy: Math.floor(idx / 10) * 100 };
+  }
+  async function buildFusion(r) {
+    const [ia, ib] = await Promise.all([cardIcon(r.parents[0].id), cardIcon(r.parents[1].id)]);
+    if (!ia || !ib) return null;
+    const W = 512;
+    const c = document.createElement('canvas'); c.width = c.height = W;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    const rng = E.makeRng('fusion' + r.seed);
+    const style = ['v', 'h', 'd'][Math.floor(rng() * 3)], flip = rng() < 0.5;
+    const m = PALETTE[r.attrs[0]] || PALETTE[0], s = PALETTE[r.attrs[1] >= 0 ? r.attrs[1] : r.attrs[0]] || PALETTE[0];
+    const bg = g.createRadialGradient(W / 2, W / 2, 30, W / 2, W / 2, W * 0.78);
+    bg.addColorStop(0, m[0]); bg.addColorStop(0.55, m[1]); bg.addColorStop(1, s[2]);
+    g.fillStyle = bg; g.fillRect(0, 0, W, W);
+    const draw = (ctx, ic) => ctx.drawImage(ic.img, ic.sx + 3, ic.sy + 3, 94, 94, 14, 14, W - 28, W - 28);
+    draw(g, ia);
+    const o = document.createElement('canvas'); o.width = o.height = W;
+    const og = o.getContext('2d'); og.imageSmoothingQuality = 'high';
+    draw(og, ib);
+    let grad;
+    if (style === 'v') grad = og.createLinearGradient(flip ? W : 0, 0, flip ? 0 : W, 0);
+    else if (style === 'h') grad = og.createLinearGradient(0, flip ? W : 0, 0, flip ? 0 : W);
+    else grad = og.createLinearGradient(flip ? W : 0, 0, flip ? 0 : W, W);
+    grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(0.36, 'rgba(0,0,0,0)'); grad.addColorStop(0.64, 'rgba(0,0,0,1)'); grad.addColorStop(1, 'rgba(0,0,0,1)');
+    og.globalCompositeOperation = 'destination-in'; og.fillStyle = grad; og.fillRect(0, 0, W, W);
+    g.drawImage(o, 0, 0);
+    // 属性色のグラデーションで馴染ませる
+    g.globalCompositeOperation = 'soft-light';
+    const cg = g.createLinearGradient(0, 0, W, W); cg.addColorStop(0, m[1]); cg.addColorStop(1, s[1]);
+    g.globalAlpha = 0.55; g.fillStyle = cg; g.fillRect(0, 0, W, W);
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    // 外周ビネットと輝き
+    const vg = g.createRadialGradient(W / 2, W / 2, W * 0.4, W / 2, W / 2, W * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,20,.45)'); g.fillStyle = vg; g.fillRect(0, 0, W, W);
+    for (let i = 0; i < 12; i++) {
+      const x = 20 + rng() * (W - 40), y = 20 + rng() * (W - 40), z = 2 + rng() * 5;
+      g.fillStyle = 'rgba(255,255,255,' + (0.4 + rng() * 0.5).toFixed(2) + ')';
+      g.beginPath(); g.moveTo(x, y - z * 2); g.lineTo(x + z * 0.6, y - z * 0.6); g.lineTo(x + z * 2, y); g.lineTo(x + z * 0.6, y + z * 0.6);
+      g.lineTo(x, y + z * 2); g.lineTo(x - z * 0.6, y + z * 0.6); g.lineTo(x - z * 2, y); g.lineTo(x - z * 0.6, y - z * 0.6); g.fill();
+    }
+    return c;
+  }
+
+  // ---------- 合成② AI創造 (画像生成API) ----------
   // 親キャラの名前・画像は使わず、属性・タイプ・レア度から「新規の」モンスター画像を生成する。
   const AI_ATTR = ['fire', 'water', 'nature and forest', 'holy light', 'dark shadow'];
   const AI_COLOR = ['crimson red and orange flames', 'deep blue and cyan water', 'emerald green foliage', 'golden radiant light', 'purple and black darkness'];
@@ -316,163 +421,215 @@
   function aiPrompt(r) {
     const attrs = r.attrs.filter((a) => a >= 0);
     const motifs = r.types.slice(0, 2).map((t) => AI_TYPE[t]).filter(Boolean);
-    return 'original monster character illustration for a Japanese puzzle RPG mobile game, ' + (r.rarity >= 8 ? 'ultimate evolved legendary form, ' : 'rare form, ') +
+    return 'original monster character illustration in the style of a Japanese puzzle and monster-collecting mobile game card art, ' + (r.rarity >= 8 ? 'ultimate evolved legendary form, ' : 'rare form, ') +
       (motifs.length ? motifs.join(' fused with ') : 'a mysterious creature') + ', elemental theme of ' + attrs.map((a) => AI_ATTR[a]).join(' and ') +
       ', color palette of ' + attrs.slice(0, 2).map((a) => AI_COLOR[a]).join(' and ') +
-      ', fusion chimera, full body, dynamic pose, centered, detailed anime game card art, glowing aura, dark gradient background, high quality, no text, no watermark';
+      ', fusion chimera, full body, dynamic pose, centered, detailed anime fantasy art, glowing aura, plain dark gradient background, high quality, no text, no watermark';
   }
-  const aiSeed = (r) => (E.hashSeed(r.seed) + state.aiNonce * 7919) % 1000000;
+  const aiSeed = (r) => (E.hashSeed(r.seed) + (state.aiNonce || 0) * 7919) % 1000000;
   const pollUrl = (r) => 'https://image.pollinations.ai/prompt/' + encodeURIComponent(aiPrompt(r)) + '?width=768&height=768&model=flux&nologo=true&private=true&seed=' + aiSeed(r);
   let aiToken = 0;
 
-  function setAiStatus(kind, msg) {
+  const USAGE_KEY = 'padfusion.usage.v1';
+  const todayStr = () => new Date().toLocaleDateString('sv-SE');
+  const usage = () => { const u = store.get(USAGE_KEY, {}); return u.d === todayStr() ? u : { d: todayStr(), n: 0 }; };
+  const bumpUsage = () => { const u = usage(); u.n++; store.set(USAGE_KEY, u); };
+  const dailyLimit = () => (settings.dailyLimit > 0 ? settings.dailyLimit : Infinity);
+  const PROV_NAME = { pollinations: '無料(Pollinations)', gemini: 'Gemini', openai: 'OpenAI' };
+
+  function friendlyError(prov, status, msg) {
+    const m = String(msg || '');
+    if (prov === 'gemini') {
+      if (status === 429 || /quota|RESOURCE_EXHAUSTED|limit: 0/i.test(m)) return 'Geminiの画像生成は無料枠では使えません(有料プランが必要)';
+      if (/API key/i.test(m)) return 'GeminiのAPIキーが正しくありません';
+      if (status === 403) return 'Geminiのキーに画像生成の権限がありません';
+      if (status === 404) return 'Geminiのモデル名が見つかりません(⚙で変更)';
+    }
+    if (prov === 'openai') {
+      if (/credit|billing|quota/i.test(m)) return 'OpenAIのクレジットが不足しています';
+      if (status === 401) return 'OpenAIのAPIキーが正しくありません';
+      if (status === 403 || /verif/i.test(m)) return 'OpenAIの組織認証が必要です(gpt-image-1)';
+    }
+    return (PROV_NAME[prov] || prov) + ': ' + (m || '生成に失敗しました').slice(0, 60);
+  }
+  function setAiStatus(kind, msg, prov) {
     const s = $('.ai-status'); if (!s) return;
     s.hidden = kind === 'ok' || kind === 'off';
     s.className = 'ai-status ' + kind;
-    s.innerHTML = kind === 'loading' ? '<i class="spin"></i>' + esc(msg) : kind === 'err' ? esc(msg) + ' <button type="button" data-act="ai">再試行</button>' : '';
+    s.innerHTML = kind === 'loading' ? '<i class="spin"></i><span>' + esc(msg) + '</span>' :
+      kind === 'err' ? '<span>' + esc(msg) + '</span>' + (prov && prov !== 'pollinations' ? '<button type="button" data-act="ai-free">無料で生成</button>' : '<button type="button" data-act="ai">再試行</button>') : '';
   }
-  function startAi(r) {
-    const box = $('.portrait'); if (!box) return;
+  async function startAi(r, force) {
+    const box = $('.pd-art'); if (!box) return;
     const img = $('.ai', box);
     const token = ++aiToken;
     img.classList.remove('ok'); box.classList.remove('has-ai'); state.aiLoaded = false;
-    if (!settings.ai) { setAiStatus('off'); return; }
-    const useOpenAI = settings.provider === 'openai';
-    if (useOpenAI && !settings.openaiKey) { setAiStatus('err', 'OpenAIのAPIキーが未設定です(右上の⚙で設定)'); return; }
-    setAiStatus('loading', 'AI画像を生成中…(10〜30秒ほどかかります)');
-    let n = 0, timer;
-    const ok = (cors) => { if (token !== aiToken) return; clearTimeout(timer); state.aiLoaded = true; state.aiCors = cors; img.classList.add('ok'); box.classList.add('has-ai'); setAiStatus('ok'); };
-    const fail = (msg) => { if (token !== aiToken) return; clearTimeout(timer); setAiStatus('err', msg || 'AI画像を生成できませんでした'); };
+    showMode(state.mode);
+    const prov = force || settings.provider;
+    if (usage().n >= dailyLimit()) { setAiStatus('err', '本日の生成上限(' + dailyLimit() + '枚)に達しました。⚙で変更できます', 'pollinations'); return; }
+    if (prov === 'gemini' && !settings.geminiKey) { setAiStatus('err', 'GeminiのAPIキーが未設定です(右上の⚙で設定)', prov); return; }
+    if (prov === 'openai' && !settings.openaiKey) { setAiStatus('err', 'OpenAIのAPIキーが未設定です(右上の⚙で設定)', prov); return; }
+    setAiStatus('loading', 'AI画像を生成中…(' + PROV_NAME[prov] + ' / 10〜30秒ほど)');
+    bumpUsage();
+    let timer;
+    const ok = (cors) => { if (token !== aiToken) return; clearTimeout(timer); state.aiLoaded = true; state.aiCors = cors; img.classList.add('ok'); box.classList.add('has-ai'); setAiStatus('ok'); showMode('ai'); };
+    const fail = (msg) => { if (token !== aiToken) return; clearTimeout(timer); setAiStatus('err', msg || 'AI画像を生成できませんでした', prov); };
     timer = setTimeout(() => { if (!state.aiLoaded) fail('生成に時間がかかっています'); }, 120000);
-    if (useOpenAI) {
-      fetch('https://api.openai.com/v1/images/generations', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.openaiKey },
-        body: JSON.stringify({ model: 'gpt-image-1', prompt: aiPrompt(r), size: '1024x1024', n: 1 }),
-      }).then((res) => res.json()).then((j) => {
-        if (j.error) throw new Error(j.error.message);
-        const d = j.data && j.data[0]; if (!d) throw new Error('empty');
-        img.onload = () => ok(true); img.onerror = () => fail();
-        img.src = d.b64_json ? 'data:image/png;base64,' + d.b64_json : d.url;
-      }).catch((e) => fail('OpenAI: ' + (e.message || '生成に失敗しました').slice(0, 60)));
-      return;
-    }
-    const attempt = () => {
-      if (token !== aiToken) return;
-      n++;
-      const cors = n === 1;
-      if (cors) img.setAttribute('crossorigin', 'anonymous'); else img.removeAttribute('crossorigin');
-      img.onload = () => ok(cors);
-      img.onerror = () => { if (token !== aiToken) return; if (n >= 3) fail(); else setTimeout(attempt, n === 1 ? 0 : 3000); };
-      img.src = pollUrl(r) + (n > 1 ? '&retry=' + n : '');
-    };
-    attempt();
+    try {
+      if (prov === 'gemini' || prov === 'openai') {
+        let res, j;
+        if (prov === 'gemini') {
+          res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(settings.geminiModel || 'gemini-2.5-flash-image') + ':generateContent', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.geminiKey },
+            body: JSON.stringify({ contents: [{ parts: [{ text: aiPrompt(r) }] }], generationConfig: { responseModalities: ['IMAGE'] } }),
+          });
+          j = await res.json().catch(() => ({}));
+          if (!res.ok) throw Object.assign(new Error((j.error && j.error.message) || ''), { status: res.status });
+          const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+          const p = parts.find((x) => x.inlineData || x.inline_data);
+          const d = p && (p.inlineData || p.inline_data);
+          if (!d) throw new Error('画像が返されませんでした');
+          img.onload = () => ok(true); img.onerror = () => fail();
+          img.src = 'data:' + (d.mimeType || d.mime_type || 'image/png') + ';base64,' + d.data;
+        } else {
+          res = await fetch('https://api.openai.com/v1/images/generations', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + settings.openaiKey },
+            body: JSON.stringify({ model: 'gpt-image-1', prompt: aiPrompt(r), size: '1024x1024', n: 1 }),
+          });
+          j = await res.json().catch(() => ({}));
+          if (!res.ok || j.error) throw Object.assign(new Error((j.error && j.error.message) || ''), { status: res.status });
+          const d = j.data && j.data[0]; if (!d) throw new Error('画像が返されませんでした');
+          img.onload = () => ok(true); img.onerror = () => fail();
+          img.src = d.b64_json ? 'data:image/png;base64,' + d.b64_json : d.url;
+        }
+        return;
+      }
+      // 無料: Pollinations (キー不要)。CORSで失敗したらcrossoriginなしで再試行(画像保存は図鑑合成にフォールバック)
+      let n = 0;
+      const attempt = () => {
+        if (token !== aiToken) return;
+        n++;
+        const cors = n === 1;
+        if (cors) img.setAttribute('crossorigin', 'anonymous'); else img.removeAttribute('crossorigin');
+        img.onload = () => ok(cors);
+        img.onerror = () => { if (token !== aiToken) return; if (n >= 3) fail(); else setTimeout(attempt, n === 1 ? 0 : 3000); };
+        img.src = pollUrl(r) + (n > 1 ? '&retry=' + n : '');
+      };
+      attempt();
+    } catch (e) { fail(friendlyError(prov, e.status, e.message)); }
   }
 
+  // ---------- 設定ダイアログ ----------
   function buildSettings() {
     const d = document.createElement('dialog');
     d.className = 'settings';
     d.innerHTML =
       '<form method="dialog"><h3>⚙ AI画像生成の設定</h3>' +
-      '<label class="opt"><input type="checkbox" id="stAi"> 合成したらAI画像を自動生成する</label>' +
+      '<p class="note">「② AI創造」で使う画像生成サービスを選びます。①図鑑フュージョンは設定不要・無料です。</p>' +
       '<label class="opt"><input type="radio" name="stProv" value="pollinations"> 無料・キー不要(Pollinations)</label>' +
-      '<label class="opt"><input type="radio" name="stProv" value="openai"> OpenAI(自分のAPIキーを使う / gpt-image-1)</label>' +
-      '<input type="password" id="stKey" class="search" placeholder="OpenAI APIキー (sk-...)" autocomplete="off">' +
+      '<label class="opt"><input type="radio" name="stProv" value="gemini"> Gemini(自分のAPIキー)</label>' +
+      '<div class="subset" data-for="gemini"><input type="password" id="stGKey" class="search" placeholder="Gemini APIキー (AIza...)" autocomplete="off">' +
+      '<input type="text" id="stGModel" class="search" placeholder="モデル名 (既定: gemini-2.5-flash-image)" autocomplete="off">' +
+      '<p class="note">※ Geminiの画像生成モデルは、無料枠では使えない(limit: 0)ことがあります。その場合は有料プランの設定が必要です。</p></div>' +
+      '<label class="opt"><input type="radio" name="stProv" value="openai"> OpenAI(自分のAPIキー / gpt-image-1)</label>' +
+      '<div class="subset" data-for="openai"><input type="password" id="stOKey" class="search" placeholder="OpenAI APIキー (sk-...)" autocomplete="off">' +
+      '<p class="note">※ クレジットが残っていないと生成できません。</p></div>' +
+      '<label class="opt">1日の生成上限 <input type="number" id="stLimit" min="0" max="200" class="search num"> 枚(0=無制限)</label>' +
+      '<p class="note" id="stUsage"></p>' +
       '<p class="note">APIキーはこのブラウザの中にだけ保存され、開発者のサーバーには送られません(サーバー自体がありません)。共用PCでは入力しないでください。</p>' +
       '<p class="note">画像は属性・タイプ・レア度から作る新規イメージで、元キャラの名前や画像は使いません。外部の画像生成サービスにプロンプトが送信されます。</p>' +
       '<button class="btn btn-sub" value="close">閉じる</button></form>';
     document.body.appendChild(d);
-    $('#stAi', d).checked = settings.ai;
-    d.querySelectorAll('[name=stProv]').forEach((x) => { x.checked = x.value === settings.provider; });
-    $('#stKey', d).value = settings.openaiKey;
-    $('#stAi', d).addEventListener('change', (e) => { settings.ai = e.target.checked; saveSettings(); });
-    d.querySelectorAll('[name=stProv]').forEach((x) => x.addEventListener('change', () => { settings.provider = x.value; saveSettings(); }));
-    $('#stKey', d).addEventListener('input', (e) => { settings.openaiKey = e.target.value.trim(); saveSettings(); });
+    const sync = () => {
+      d.querySelectorAll('.subset').forEach((x) => { x.hidden = x.dataset.for !== settings.provider; });
+      $('#stUsage', d).textContent = '本日の生成回数: ' + usage().n + ' 回';
+    };
+    d.querySelectorAll('[name=stProv]').forEach((x) => { x.checked = x.value === settings.provider; x.addEventListener('change', () => { settings.provider = x.value; saveSettings(); sync(); }); });
+    $('#stGKey', d).value = settings.geminiKey; $('#stGModel', d).value = settings.geminiModel; $('#stOKey', d).value = settings.openaiKey; $('#stLimit', d).value = settings.dailyLimit;
+    $('#stGKey', d).addEventListener('input', (e) => { settings.geminiKey = e.target.value.trim(); saveSettings(); });
+    $('#stGModel', d).addEventListener('input', (e) => { settings.geminiModel = e.target.value.trim(); saveSettings(); });
+    $('#stOKey', d).addEventListener('input', (e) => { settings.openaiKey = e.target.value.trim(); saveSettings(); });
+    $('#stLimit', d).addEventListener('input', (e) => { settings.dailyLimit = Math.max(0, parseInt(e.target.value, 10) || 0); saveSettings(); });
     const g = document.createElement('button');
     g.className = 'gear'; g.type = 'button'; g.setAttribute('aria-label', 'AI画像の設定'); g.textContent = '⚙';
-    g.addEventListener('click', () => (d.showModal ? d.showModal() : d.setAttribute('open', '')));
+    g.addEventListener('click', () => { sync(); if (d.showModal) d.showModal(); else d.setAttribute('open', ''); });
     document.body.appendChild(g);
+    sync();
   }
 
-  // ---------- result ----------
-  const CAT_ORDER = ['skill', 'res', 'time', 'combo', 'atk', 'orb', 'hp', 'rcv', 'def', 'kill', 'misc'];
-  function awkHtml(ids, cls) {
-    return '<div class="awks ' + (cls || '') + '">' + ids.map((id) => {
-      const a = AWK[id];
-      const sz = a[1].length >= 5 ? 8 : a[1].length >= 4 ? 9.5 : 11;
-      return '<div class="awk" title="' + esc(a[0]) + '"><div class="c ' + a[2] + '" style="font-size:' + sz + 'px">' + esc(a[1]) + '</div><small>' + esc(a[0]) + '</small></div>';
-    }).join('') + '</div>';
+  // ---------- result (パズドラ「モンスター詳細」風) ----------
+  function skillPanel(title, s, evoTag) {
+    const turn = s.cdMax ? 'ターン ' + (s.cdMax === s.cdMin ? s.cdMax : s.cdMax + ' → ' + s.cdMin) : '';
+    return '<div class="pd-box"><div class="pd-boxhead">' + (evoTag ? '<span class="stage-tag">' + esc(evoTag) + '</span>' : '') + '<span class="nm">' + esc(s.name) + '</span>' + (turn ? '<span class="cd">' + turn + '</span>' : '') + '</div><p>' + skillHtml(s.desc) + '</p></div>';
   }
-  function skillBox(s, label, evoTag) {
-    return '<div class="box"><div class="nm">' + (evoTag ? '<span class="stage-tag">' + esc(evoTag) + '</span>' : '') + esc(s.name) +
-      '<span class="cd">' + (label || '') + 'スキル遅延 ' + (s.cdMax === s.cdMin ? s.cdMax + 'ターン' : s.cdMax + '→' + s.cdMin + 'ターン') + '</span></div><p>' + skillHtml(s.desc) + '</p></div>';
+  function latentHtml(plan) {
+    let used = 0, h = '';
+    plan.forEach((p) => { h += latIcon(p.id, p.w); used += p.w; });
+    for (let i = used; i < 8; i++) h += '<span class="lt empty"></span>';
+    return '<div class="pd-latent">' + h + '</div><div class="note" style="margin:4px 0 0">推奨潜在の一例(8枠 / キラーは2枠)</div>';
   }
   function formBody(f, r, isFinal) {
-    let h = '';
-    h += '<div class="sec"><h3>スキル' + (isFinal && r.evolving ? '(進化スキル)' : '') + '</h3>';
-    if (isFinal && r.evolving) {
-      h += '<div style="display:grid;gap:8px">' + r.evolving.map((s, i) => skillBox(s, '', '進化スキル' + (i + 1))).join('') + '</div>';
-    } else h += skillBox(f.active);
+    let h = '<div class="pd-sec"><div class="pd-lab">スキル' + (isFinal && r.evolving ? '(進化スキル)' : '') + '</div>';
+    if (f.evolving) h += '<div class="pd-stack">' + f.evolving.map((s, i) => skillPanel('', s, '進化' + (i + 1))).join('') + '</div>';
+    else if (f.active && f.active.desc) h += skillPanel('', f.active);
+    else h += '<div class="note" style="margin:0">なし</div>';
     h += '</div>';
-    h += '<div class="sec"><h3>リーダースキル</h3><div class="box"><div class="nm">' + esc(f.leader.name) + '</div><p>' + skillHtml(f.leader.desc) + '</p></div></div>';
-    h += '<div class="sec"><h3>覚醒スキル</h3>' + awkHtml(f.awakenings) + '</div>';
-    if (f.superAwakenings.length) h += '<div class="sec sa"><h3>超覚醒(1つ選択)</h3>' + awkHtml(f.superAwakenings, 'sa') + '</div>';
-    else h += '<div class="sec"><h3>超覚醒</h3><div class="note" style="margin:0">この形態では解放されません</div></div>';
+    h += '<div class="pd-sec"><div class="pd-lab ls">リーダースキル</div>' + (f.leader && f.leader.desc ? '<div class="pd-box"><div class="pd-boxhead"><span class="nm">' + esc(f.leader.name) + '</span></div><p>' + skillHtml(f.leader.desc) + '</p></div>' : '<div class="note" style="margin:0">なし</div>') + '</div>';
+    h += '<div class="pd-sec"><div class="pd-lab awk-lab">覚醒スキル<span class="cnt-badge">' + f.awakenings.length + '</span></div><div class="pd-awks">' + f.awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
+    if (f.superAwakenings.length) h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒<small>(1つ選択)</small></div><div class="pd-awks sa">' + f.superAwakenings.map((id) => awIcon(id, 'sa')).join('') + '</div></div>';
+    else h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒</div><div class="note" style="margin:0">この形態では解放されません</div></div>';
     return h;
+  }
+  function statTable(r) {
+    const s = r.stats;
+    const cols = [['Lv99', s.lv99]];
+    if (s.lv110) cols.push(['Lv110', s.lv110]);
+    if (s.lv120) cols.push(['Lv120', s.lv120]);
+    let h = '<table class="pd-stats"><thead><tr><th></th>' + cols.map((c) => '<th>' + c[0] + '</th>').join('') + '</tr></thead><tbody>';
+    [['hp', 'HP'], ['atk', '攻撃'], ['rcv', '回復']].forEach(([k, l]) => {
+      h += '<tr class="' + k + '"><th>' + l + '</th>' + cols.map((c) => '<td>' + fmt(c[1][k]) + '<small>+99込 ' + fmt(c[1][k] + s.plus[k]) + '</small></td>').join('') + '</tr>';
+    });
+    return h + '</tbody></table>';
   }
 
   function resultHtml(r) {
     const A = r.parents[0], B = r.parents[1];
     const attrs = r.attrs.filter((a) => a >= 0);
-    const finalForm = r.forms[r.forms.length - 1];
-    const st = r.stats;
     const post = E.buildPostText(r, shareUrl(r));
-    let h = '<div class="result panel card">';
-    h += '<div class="cardhead"><div class="portrait">' + emblemSvg(r, true) + '<img class="ai" alt="AI生成イメージ" decoding="async"><div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div><div class="info">';
-    h += '<div class="badges"><span class="bdg gold">★' + r.rarity + '</span>' + attrs.map((a) => orb(a)).join('') +
-      '<span class="bdg">' + r.types.map((t) => TYPE_NAME[t]).join(' / ') + '</span>' +
-      '<span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' +
-      (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '<span class="bdg">コスト ' + r.cost + '</span></div>';
-    h += '<h2 class="title">' + esc(r.name) + '</h2>';
+    let h = '<div class="result pd">';
+    h += '<div class="pd-head"><span class="pd-no">No.NEW</span><h2 class="pd-name">' + esc(r.name) + '</h2></div>';
+    h += '<div class="pd-main"><div class="pd-left">';
+    h += '<div class="pd-art a' + attrs[0] + '">' +
+      '<div class="layer emblem">' + emblemSvg(r, true) + '</div><div class="layer fusion"></div><img class="layer ai" alt="AI生成イメージ" decoding="async">' +
+      '<div class="pd-attrs">' + attrs.map((a) => orb(a)).join('') + '</div><div class="pd-types">' + r.types.map(typeIcon).join('') + '</div>' +
+      '<div class="pd-stars">' + '★'.repeat(Math.min(r.rarity, 10)) + '</div>' +
+      '<div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div>';
+    h += '<div class="pd-modes" role="tablist"><button type="button" class="mtab" data-mode="fusion">① 図鑑フュージョン</button><button type="button" class="mtab" data-mode="ai">② AI創造</button></div>';
+    h += '<div class="pd-aicta" hidden><p>AIがこの属性・タイプの<b>オリジナル</b>モンスターを描き下ろします。</p><button type="button" class="btn btn-pink" data-act="ai">🎨 AIで創造する</button><p class="note" style="margin:6px 0 0"></p></div>';
+    h += '<div class="pd-badges"><span class="bdg gold">★' + r.rarity + '</span><span class="bdg">コスト ' + r.cost + '</span><span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' + (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '</div>';
     h += '<div class="lineage">' + esc(E.coreName(A.name)) + '(No.' + A.id + ') × ' + esc(E.coreName(B.name)) + '(No.' + B.id + ')　パターン ' + (r.variant + 1) + '</div>';
-    h += '<div class="stats"><div class="stat hp"><small>HP</small><b>' + fmt(st.hp) + '</b><i>+990込 ' + fmt(st.hp + 990) + '</i></div>' +
-      '<div class="stat atk"><small>攻撃</small><b>' + fmt(st.atk) + '</b><i>+495込 ' + fmt(st.atk + 495) + '</i></div>' +
-      '<div class="stat rcv"><small>回復</small><b>' + fmt(st.rcv) + '</b><i>+297込 ' + fmt(st.rcv + 297) + '</i></div></div>';
-    h += '<div class="sec" style="margin-top:6px"><h3>潜在キラー枠</h3><div class="latent">' + '<i></i>'.repeat(r.latent) + '</div></div>';
+    h += statTable(r);
+    h += '<div class="pd-sec"><div class="pd-lab lat-lab">潜在覚醒</div>' + latentHtml(r.latentPlan) + '</div>';
+    h += '</div><div class="pd-right">';
+    if (r.forms.length > 1) h += '<div class="tabs" role="tablist">' + r.forms.map((f, i) => '<button type="button" role="tab" class="tab' + (i === state.tab ? ' on' : '') + '" data-tab="' + i + '">' + esc(f.label) + '</button>').join('') + '</div>';
+    r.forms.forEach((f, i) => { h += '<div class="formbody" data-form="' + i + '"' + (r.forms.length > 1 && i !== state.tab ? ' hidden' : '') + '>' + formBody(f, r, i === r.forms.length - 1) + '</div>'; });
     h += '</div></div>';
 
-    // 進化
-    h += '<div class="sec"><h3>進化ルート</h3><div class="evo">';
-    h += '<div class="evo-row">' + r.forms.map((f, i) => (i ? '<span class="arrow">▶</span>' : '') +
+    h += '<div class="pd-sec"><div class="pd-lab">進化ルート</div><div class="evo"><div class="evo-row">' + r.forms.map((f, i) => (i ? '<span class="arrow">▶</span>' : '') +
       '<div class="evo-node"><small>' + esc(f.label) + ' ・ ★' + f.rarity + '</small>' + esc(f.name) + '</div>').join('') + '</div>';
-    if (r.evolves) {
-      h += '<div class="mats">究極進化素材: ' + iconHtml(byId.get(A.id), 'sm') + esc(E.coreName(A.name)) + ' ＋ ' + iconHtml(byId.get(B.id), 'sm') + esc(E.coreName(B.name)) + '</div>';
-    } else h += '<div class="note" style="margin:0">進化せずこの形態で完成するキャラです(現環境の傾向: 約' + Math.round((1 - (META.evoShare || .5)) * 100) + '%が非進化)</div>';
+    if (r.evolves) h += '<div class="mats">究極進化素材: ' + iconHtml(byId.get(A.id), 'sm') + esc(E.coreName(A.name)) + ' ＋ ' + iconHtml(byId.get(B.id), 'sm') + esc(E.coreName(B.name)) + '</div>';
+    else h += '<div class="note" style="margin:0">進化せずこの形態で完成するキャラです</div>';
     h += '</div></div>';
 
-    // 形態タブ
-    if (r.forms.length > 1) {
-      h += '<div class="tabs" role="tablist">' + r.forms.map((f, i) => '<button type="button" role="tab" class="tab' + (i === state.tab ? ' on' : '') + '" data-tab="' + i + '">' + esc(f.label) + '</button>').join('') + '</div>';
-    }
-    r.forms.forEach((f, i) => {
-      h += '<div class="formbody" data-form="' + i + '"' + (r.forms.length > 1 && i !== state.tab ? ' hidden' : '') + '>' + formBody(f, r, i === r.forms.length - 1) + '</div>';
-    });
-
-    // 環境メモ
-    const topCap = (META.caps && META.caps[0]) ? META.caps[0][0] : null;
-    const topAtk = (META.atkMult && META.atkMult[0]) ? META.atkMult[0][0] : null;
-    h += '<p class="note">🔎 現環境メモ: 直近' + (META.recentCount || '?') + '体の新キャラの傾向(覚醒9個が標準' +
-      (topCap ? '、スキルのダメージ上限は' + topCap + '億が最頻' : '') + (topAtk ? '、LSの攻撃倍率は' + topAtk + '倍が最頻' : '') +
-      ')と、2体の特性を掛け合わせて推測しています。</p>';
-
+    h += '<p class="note">🔎 現環境メモ: 直近' + ENV.templates.length + '体の実在キャラ(最新No.' + ENV.newest + ')のスキル・LS・覚醒・ステータスの構成を元に、2体の属性・タイプ・特性を反映して作っています。実際のゲーム内容ではありません。</p>';
     h += '<div class="share">' +
       '<button class="btn btn-x" data-act="x" type="button">𝕏 でポスト</button>' +
       '<button class="btn btn-sub" data-act="again" type="button">🔁 別パターン</button>' +
-      '<button class="btn btn-pink" data-act="ai" type="button">🎨 AI画像を再生成</button>' +
+      '<button class="btn btn-pink" data-act="ai" type="button">🎨 AI画像を(再)生成</button>' +
       '<button class="btn btn-green" data-act="png" type="button">🖼 画像を保存</button>' +
       '<button class="btn btn-pink" data-act="copy" type="button">📋 テキストコピー</button>' +
       '<button class="btn btn-sub" data-act="link" type="button">🔗 リンクコピー</button></div>';
-    h += '<div class="postprev" id="postPrev">' + esc(post.text) + '</div>';
-    h += '</div>';
+    h += '<div class="postprev" id="postPrev">' + esc(post.text) + '</div></div>';
     return h;
   }
 
@@ -484,16 +641,45 @@
     return u.toString();
   }
 
+  // 表示する画像レイヤーの切り替え
+  function showMode(mode) {
+    const art = $('.pd-art'); if (!art) return;
+    state.mode = mode;
+    const fusionReady = !!state.fusionCanvas;
+    const aiShown = mode === 'ai' && state.aiLoaded;
+    art.classList.toggle('show-ai', aiShown);
+    art.classList.toggle('show-fusion', mode === 'fusion' && fusionReady);
+    document.querySelectorAll('.mtab').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+    const cta = $('.pd-aicta');
+    const st = $('.ai-status');
+    const busy = st && !st.hidden;
+    if (cta) {
+      cta.hidden = !(mode === 'ai' && !state.aiLoaded && !busy);
+      const p = $('.note', cta); if (p) p.textContent = '生成方法: ' + PROV_NAME[settings.provider] + ' / 本日 ' + usage().n + (dailyLimit() === Infinity ? '' : '/' + dailyLimit()) + ' 回';
+    }
+  }
+
   function show(r, animate) {
     state.result = r; state.tab = r.forms.length - 1;
+    state.aiLoaded = false; state.aiCors = false; state.fusionCanvas = null; aiToken++;
     const stage = $('#stage');
     stage.hidden = false;
     const render = () => {
       stage.innerHTML = resultHtml(r);
       hydrateIcons(stage);
       bindResult(r);
-      startAi(r);
+      state.mode = settings.mode === 'ai' ? 'ai' : 'fusion';
+      showMode(state.mode);
+      const token = ++state.fusionToken;
+      buildFusion(r).then((c) => {
+        if (!c || token !== state.fusionToken || state.result !== r) return;
+        state.fusionCanvas = c;
+        const slot = $('.pd-art .fusion'); if (slot) slot.appendChild(c);
+        showMode(state.mode);
+      });
+      if (state.mode === 'ai') startAi(r);
     };
+    state.fusionToken = (state.fusionToken || 0);
     if (animate) {
       stage.innerHTML = '<div class="flash" role="status">FUSION!</div>';
       stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -508,6 +694,7 @@
       stage.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', +x.dataset.tab === state.tab));
       stage.querySelectorAll('[data-form]').forEach((x) => { x.hidden = +x.dataset.form !== state.tab; });
     }));
+    stage.querySelectorAll('.mtab').forEach((b) => b.addEventListener('click', () => { settings.mode = b.dataset.mode; saveSettings(); showMode(b.dataset.mode); if (b.dataset.mode === 'ai' && !state.aiLoaded && !state.aiTried) { state.aiTried = true; startAi(r); } }));
   }
 
   function postOf(r) { return E.buildPostText(r, shareUrl(r)); }
@@ -517,9 +704,12 @@
       const q = 'text=' + encodeURIComponent(p.text) + (p.url ? '&url=' + encodeURIComponent(p.url) : '');
       window.open('https://x.com/intent/post?' + q, '_blank', 'noopener');
     } else if (a === 'again') {
-      state.variant = r.variant + 1; fuse(true, state.variant);
+      state.variant = r.variant + 1; state.aiNonce = 0; fuse(true, state.variant);
     } else if (a === 'ai') {
-      state.aiNonce++; startAi(r);
+      if (state.aiLoaded || (settings.provider && state.mode === 'ai' && state.aiTried)) state.aiNonce++;
+      state.aiTried = true; showMode('ai'); startAi(r);
+    } else if (a === 'ai-free') {
+      state.aiTried = true; showMode('ai'); startAi(r, 'pollinations');
     } else if (a === 'copy') {
       const p = postOf(r);
       copy(p.text + (p.url ? '\n' + p.url : ''), 'コピーしました');
@@ -539,7 +729,7 @@
     ta.remove();
   }
 
-  // ---------- 画像保存 (Canvas 1200x630) ----------
+  // ---------- 画像保存 (パズドラ詳細画面風 1200x900) ----------
   function wrapText(ctx, text, x, y, maxW, lh, maxLines) {
     const chars = Array.from(text); let line = ''; let lines = 0;
     for (let i = 0; i < chars.length; i++) {
@@ -552,61 +742,95 @@
     }
     ctx.fillText(line, x, y); return y + lh;
   }
-  async function savePng(r, useAi) {
-    if (useAi === undefined) useAi = !!(state.aiLoaded && state.aiCors);
+  function rr(g, x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  async function savePng(r, noAi) {
     try { await document.fonts.load('900 24px "Noto Sans JP"'); } catch (e) { /* ignore */ }
-    const W = 1200, H = 630, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const [awSp, latSp] = await Promise.all([loadSprite('awoken.png'), loadSprite('icon-latent.png')]);
+    const W = 1200, H = 900, c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
-    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#16308a'); bg.addColorStop(1, '#070f2e');
+    const F = (w, s) => w + ' ' + s + 'px "Noto Sans JP", "BIZ UDPGothic", sans-serif';
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1a3490'); bg.addColorStop(1, '#070f2e');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
-    g.strokeStyle = '#ffd54a'; g.lineWidth = 8; g.strokeRect(14, 14, W - 28, H - 28);
-    // emblem
-    const svg = emblemSvg(r, false);
-    const img = new Image();
-    await new Promise((res) => { img.onload = res; img.onerror = res; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });
-    g.save(); g.beginPath(); g.roundRect ? g.roundRect(50, 50, 400, 400, 24) : g.rect(50, 50, 400, 400); g.clip(); g.drawImage(useAi ? $('.portrait .ai') : img, 50, 50, 400, 400); g.restore();
-    g.strokeStyle = '#ffd54a'; g.lineWidth = 6; g.beginPath(); g.roundRect ? g.roundRect(50, 50, 400, 400, 24) : g.rect(50, 50, 400, 400); g.stroke();
-    // main char
-    g.font = '900 220px "Noto Sans JP", sans-serif'; g.textAlign = 'center'; g.lineJoin = 'round';
-    const ch = Array.from(r.baseName)[0] || '?';
-    if (!useAi) { g.lineWidth = 22; g.strokeStyle = PALETTE[r.attrs[0]][2]; g.strokeText(ch, 250, 300); g.fillStyle = '#fff'; g.fillText(ch, 250, 300); }
-    // rank
-    g.font = '900 64px "Noto Sans JP", sans-serif'; g.lineWidth = 12; g.strokeStyle = '#7a1a00'; g.strokeText(r.rank, 400, 120); g.fillStyle = '#ffe27a'; g.fillText(r.rank, 400, 120);
-    g.textAlign = 'left';
-    // text
-    const X = 490;
-    g.font = '700 22px "Noto Sans JP", sans-serif'; g.fillStyle = '#a9bbf2';
-    g.fillText(E.coreName(r.parents[0].name) + ' × ' + E.coreName(r.parents[1].name), X, 80);
-    g.font = '900 48px "Noto Sans JP", sans-serif'; g.lineWidth = 10; g.strokeStyle = '#070f2e'; g.fillStyle = '#fff';
-    let nameFs = 48; while (g.measureText(r.name).width > 680 && nameFs > 28) { nameFs -= 2; g.font = '900 ' + nameFs + 'px "Noto Sans JP", sans-serif'; }
-    g.strokeText(r.name, X, 138); g.fillText(r.name, X, 138);
-    // attr orbs
+    g.strokeStyle = '#ffd54a'; g.lineWidth = 8; g.strokeRect(12, 12, W - 24, H - 24);
+    // ヘッダー
+    const hd = g.createLinearGradient(0, 24, 0, 96); hd.addColorStop(0, '#ffe27a'); hd.addColorStop(1, '#e0680a');
+    g.fillStyle = hd; g.fillRect(24, 24, W - 48, 72);
+    g.textAlign = 'left'; g.lineJoin = 'round'; g.lineWidth = 8; g.strokeStyle = '#6b3b00'; g.fillStyle = '#fff';
+    g.font = F('900', 24); g.strokeText('No.NEW', 44, 70); g.fillText('No.NEW', 44, 70);
+    let nf = 40; g.font = F('900', nf); while (g.measureText(r.name).width > 880 && nf > 24) { nf -= 2; g.font = F('900', nf); }
+    g.strokeText(r.name, 170, 72); g.fillText(r.name, 170, 72);
+    // アート
+    const AX = 44, AY = 120, AS = 470;
+    const useAi = !noAi && state.mode === 'ai' && state.aiLoaded && state.aiCors;
+    const emblem = new Image();
+    let artSrc = null;
+    if (useAi) artSrc = $('.pd-art .ai');
+    else if (state.fusionCanvas && state.mode !== 'ai') artSrc = state.fusionCanvas;
+    else if (state.fusionCanvas && !state.aiLoaded) artSrc = state.fusionCanvas;
+    if (!artSrc) {
+      await new Promise((res) => { emblem.onload = res; emblem.onerror = res; emblem.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(emblemSvg(r, true)); });
+      artSrc = emblem;
+    }
+    g.save(); rr(g, AX, AY, AS, AS, 18); g.clip(); g.drawImage(artSrc, AX, AY, AS, AS); g.restore();
+    g.strokeStyle = '#ffd54a'; g.lineWidth = 6; rr(g, AX, AY, AS, AS, 18); g.stroke();
     const cols = ['#ff4b3a', '#2f9bff', '#35c75a', '#ffd83a', '#a24bff'];
-    let ox = X + 18;
-    r.attrs.filter((a) => a >= 0).forEach((a) => { g.beginPath(); g.fillStyle = cols[a]; g.arc(ox, 175, 17, 0, 7); g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = a === 3 ? '#6a4a00' : '#fff'; g.font = '900 17px "Noto Sans JP"'; g.textAlign = 'center'; g.fillText(ATTR[a], ox, 181); g.textAlign = 'left'; ox += 42; });
-    g.fillStyle = '#fff'; g.font = '700 22px "Noto Sans JP", sans-serif';
-    g.fillText(r.types.map((t) => TYPE_NAME[t]).join(' / ') + '  ・  ' + (r.evolves ? '進化あり' : '非進化') + (r.evolving ? '・スキル進化' : ''), ox + 6, 182);
-    g.fillStyle = '#ffd54a'; g.font = '900 20px "Noto Sans JP"'; g.fillText('HP ' + fmt(r.stats.hp) + '   攻撃 ' + fmt(r.stats.atk) + '   回復 ' + fmt(r.stats.rcv), X, 222);
-    // awakenings
-    const catCol = { hp: '#29a84a', atk: '#e0443a', rcv: '#e0589f', def: '#4a63cc', res: '#2f8bdc', skill: '#d79a0a', time: '#2fb5b0', combo: '#ee7d1a', orb: '#8a52e0', kill: '#7a4a2a', misc: '#667' };
-    r.awakenings.forEach((id, i) => {
-      const a = AWK[id], cx = X + 26 + i * 62, cy = 268;
-      g.beginPath(); g.arc(cx, cy, 25, 0, 7); g.fillStyle = catCol[a[2]]; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
-      g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '900 ' + (a[1].length >= 5 ? 11 : a[1].length >= 4 ? 13 : 15) + 'px "Noto Sans JP"'; g.fillText(a[1], cx, cy + 5); g.textAlign = 'left';
+    r.attrs.filter((a) => a >= 0).forEach((a, i) => { const ox = AX + 28 + i * 40; g.beginPath(); g.fillStyle = cols[a]; g.arc(ox, AY + 28, 17, 0, 7); g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = a === 3 ? '#6a4a00' : '#fff'; g.font = F('900', 17); g.textAlign = 'center'; g.fillText(ATTR[a], ox, AY + 34); });
+    g.textAlign = 'left'; g.fillStyle = '#ffd54a'; g.font = F('900', 26); g.strokeStyle = '#3a1f00'; g.lineWidth = 6;
+    const stars = '★'.repeat(Math.min(r.rarity, 10)); g.strokeText(stars, AX + 12, AY + AS - 14); g.fillText(stars, AX + 12, AY + AS - 14);
+    g.font = F('900', 54); g.lineWidth = 10; g.strokeStyle = '#7a1a00'; g.fillStyle = '#ffe27a'; g.textAlign = 'right';
+    g.strokeText(r.rank, AX + AS - 14, AY + 58); g.fillText(r.rank, AX + AS - 14, AY + 58); g.textAlign = 'left';
+    // ステータス
+    let y = AY + AS + 34;
+    g.fillStyle = '#a9bbf2'; g.font = F('700', 19);
+    g.fillText(r.types.map((t) => TYPE_NAME[t]).join(' / ') + '  ・  ' + (r.evolves ? '進化あり' : '非進化') + (r.evolving ? '・スキル進化' : '') + '  ・  コスト' + r.cost, AX, y); y += 12;
+    const lvs = [['Lv99', r.stats.lv99]]; if (r.stats.lv110) lvs.push(['Lv110', r.stats.lv110]); if (r.stats.lv120) lvs.push(['Lv120', r.stats.lv120]);
+    const best = lvs[lvs.length - 1];
+    [['HP', 'hp', '#8dff9e'], ['攻撃', 'atk', '#ff9a8d'], ['回復', 'rcv', '#ff9ad2']].forEach(([l, k, col]) => {
+      y += 34; g.fillStyle = col; g.font = F('900', 24); g.fillText(l, AX, y);
+      g.fillStyle = '#fff'; g.fillText(fmt(r.stats.lv99[k]), AX + 90, y);
+      if (best[0] !== 'Lv99') { g.fillStyle = '#a9bbf2'; g.font = F('700', 18); g.fillText(best[0] + ' ' + fmt(best[1][k]), AX + 250, y); }
     });
-    r.superAwakenings.forEach((id, i) => {
-      const a = AWK[id], cx = X + 26 + i * 62, cy = 330;
-      g.beginPath(); g.arc(cx, cy, 25, 0, 7); g.fillStyle = catCol[a[2]]; g.fill(); g.lineWidth = 4; g.strokeStyle = '#ffd54a'; g.stroke();
-      g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '900 ' + (a[1].length >= 5 ? 11 : a[1].length >= 4 ? 13 : 15) + 'px "Noto Sans JP"'; g.fillText(a[1], cx, cy + 5); g.textAlign = 'left';
+    // 右側
+    const X = 560, RW = W - X - 44;
+    g.fillStyle = '#ffd54a'; g.font = F('900', 20); g.fillText('覚醒スキル', X, 140);
+    const sx = 32, sc = 54;
+    const drawAw = (id, cx, cy, gold) => {
+      if (awSp && awSp.img) { g.drawImage(awSp.img, 0, id * 32, 32, 32, cx, cy, sc, sc); }
+      else { g.beginPath(); g.arc(cx + sc / 2, cy + sc / 2, sc / 2 - 2, 0, 7); g.fillStyle = '#3a55b8'; g.fill(); g.fillStyle = '#fff'; g.font = F('900', 13); g.textAlign = 'center'; g.fillText((AWK[id] || ['', '?'])[1], cx + sc / 2, cy + sc / 2 + 4); g.textAlign = 'left'; }
+      if (gold) { g.strokeStyle = '#ffd54a'; g.lineWidth = 3; rr(g, cx - 1, cy - 1, sc + 2, sc + 2, 8); g.stroke(); }
+    };
+    g.imageSmoothingEnabled = false;
+    const af = r.forms[r.forms.length - 1];
+    af.awakenings.forEach((id, i) => drawAw(id, X + (i % 9) * (sc + 6), 152, false));
+    if (af.superAwakenings.length) {
+      g.fillStyle = '#ffd54a'; g.font = F('900', 18); g.fillText('超覚醒', X, 236);
+      af.superAwakenings.forEach((id, i) => drawAw(id, X + 70 + i * (sc + 6), 244 - 14 + 14, true));
+    }
+    g.imageSmoothingEnabled = true;
+    // 潜在
+    const ly = 318;
+    g.fillStyle = '#ffd54a'; g.font = F('900', 18); g.fillText('潜在覚醒', X, ly);
+    let lx = X + 100; let used = 0;
+    r.latentPlan.forEach((p) => {
+      const w = p.w * 40 + (p.w - 1) * 6;
+      const lg = g.createLinearGradient(0, ly - 24, 0, ly + 14); lg.addColorStop(0, '#4499EE'); lg.addColorStop(1, '#2277EE');
+      g.fillStyle = lg; rr(g, lx, ly - 24, w, 40, 6); g.fill(); g.strokeStyle = '#CCEEFF'; g.lineWidth = 2; g.stroke();
+      if (latSp && latSp.img) g.drawImage(latSp.img, 0, p.id * 32, 32, 32, lx + (w - 32) / 2, ly - 20, 32, 32);
+      lx += w + 6; used += p.w;
     });
-    // skills
-    const act = r.active;
-    g.fillStyle = '#ffd54a'; g.font = '900 20px "Noto Sans JP"'; g.fillText('LS ' + r.leader.name, X, 392);
-    g.fillStyle = '#fff'; g.font = '500 18px "Noto Sans JP"'; wrapText(g, plain(r.leader.desc), X, 418, 670, 26, 3);
-    g.fillStyle = '#ffd54a'; g.font = '900 20px "Noto Sans JP"'; g.fillText('SK ' + act.name + '  (' + (act.cdMax === act.cdMin ? act.cdMax : act.cdMax + '→' + act.cdMin) + 'T)', X, 508);
-    g.fillStyle = '#fff'; g.font = '500 18px "Noto Sans JP"'; wrapText(g, plain(act.desc), X, 534, 670, 26, 2);
-    g.fillStyle = '#8ea3e8'; g.font = '700 16px "Noto Sans JP"'; g.fillText('パズドラ キャラ合成ラボ  #パズドラ合成ラボ', 50, 590);
-    if (useAi) { try { g.getImageData(0, 0, 1, 1); } catch (e) { return savePng(r, false); } }
+    for (let i = used; i < 8; i++) { g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 2; g.setLineDash([4, 3]); rr(g, lx, ly - 24, 40, 40, 6); g.stroke(); g.setLineDash([]); lx += 46; }
+    // スキル / LS
+    const panel = (title, col, text, y0, h) => {
+      g.fillStyle = 'rgba(0,0,0,.35)'; rr(g, X, y0, RW, h, 12); g.fill(); g.strokeStyle = col; g.lineWidth = 3; g.stroke();
+      g.fillStyle = col; g.font = F('900', 20); g.fillText(title, X + 16, y0 + 30);
+      g.fillStyle = '#fff'; g.font = F('500', 19); wrapText(g, text, X + 16, y0 + 60, RW - 32, 27, Math.floor((h - 50) / 27));
+    };
+    const act1 = af.evolving ? af.evolving[af.evolving.length - 1] : af.active;
+    const cdTxt = act1.cdMax ? '  (' + (act1.cdMax === act1.cdMin ? act1.cdMax : act1.cdMax + '→' + act1.cdMin) + 'ターン)' : '';
+    panel('スキル  ' + act1.name + cdTxt, '#ffb13a', plain(act1.desc), 350, 250);
+    panel('リーダースキル  ' + af.leader.name, '#7fd0ff', plain(af.leader.desc), 620, 220);
+    g.fillStyle = '#8ea3e8'; g.font = F('700', 16); g.fillText('パズドラ キャラ合成ラボ  #パズドラ合成ラボ   ' + E.coreName(r.parents[0].name) + ' × ' + E.coreName(r.parents[1].name), 44, H - 28);
+    if (useAi) { try { g.getImageData(0, 0, 1, 1); } catch (e) { return savePng(r, true); } }
     c.toBlob((blob) => {
       if (!blob) { toast('画像を作成できませんでした'); return; }
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pad-fusion-' + r.seed.replace(/[^0-9a-z]/gi, '-') + '.png';
@@ -618,7 +842,7 @@
   // ---------- fuse / history ----------
   function fuse(animate, variant) {
     if (!(state.A && state.B)) return;
-    const r = E.generate(state.A, state.B, variant || 0, META);
+    const r = E.generate(state.A, state.B, variant || 0, META, ENV);
     state.variant = r.variant;
     show(r, animate);
     pushHistory(r);
@@ -658,7 +882,7 @@
       $('#hint').style.color = '#ffb4a8';
       return;
     }
-    buildPicker('A'); buildPicker('B'); updateReady(); renderHistory(); buildSettings();
+    initSprites(); buildPicker('A'); buildPicker('B'); updateReady(); renderHistory(); buildSettings();
     $('#stage').addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
       if (b && state.result) act(b.dataset.act, state.result);

@@ -1,82 +1,80 @@
 /*
- * パズドラ キャラ合成ラボ - 合成エンジン
- * 2体のキャラ + 「現環境メタ情報」から、新キャラ(名前・属性・タイプ・ステータス・
- * スキル・リーダースキル・覚醒・超覚醒・進化・進化スキル)を決定的に生成する。
- * 同じ組み合わせ+バリアントなら常に同じ結果になる(シード付き乱数)。
- * ブラウザ/Node 両対応。
+ * パズドラ キャラ合成ラボ - 合成エンジン v2
+ *
+ * 「現在の環境」= 直近に実装された実在キャラ(env.js のテンプレート)のスキル・LS・覚醒・
+ * 超覚醒・ステータス・進化構成。2体の親キャラの属性/タイプ/特性を反映しながら、
+ * テンプレートの属性・タイプ表記を置き換えて混成することで、現環境に沿ったキャラを生成する。
+ * 同じ組み合わせ+バリアントなら常に同じ結果になる(シード付き乱数)。ブラウザ/Node両対応。
  */
 (function (root) {
   'use strict';
 
   const ATTR = ['火', '水', '木', '光', '闇'];
   const ATTR_ADJ = ['紅蓮', '蒼海', '翠嵐', '聖輝', '常闇'];
-  const ATTR_SKILL_PREFIX = [
-    ['烈火', '焔', '紅蓮'], ['蒼流', '氷刃', '潮'], ['翠風', '森羅', '碧'],
-    ['極光', '聖', '輝'], ['冥', '黒', '常闇'],
-  ];
-  const TYPE_NAME = {
-    0: '進化用', 1: 'バランス', 2: '体力', 3: '回復', 4: 'ドラゴン', 5: '神',
-    6: '攻撃', 7: '悪魔', 8: 'マシン', 12: '能力覚醒用', 14: '強化合成用', 15: '売却用',
-  };
-  const TYPE_NOUN = {
-    1: '覇王', 2: '守護者', 3: '聖者', 4: '龍王', 5: '神帝', 6: '闘神', 7: '魔王', 8: '機神',
-  };
+  const ATTR_SKILL_PREFIX = [['烈火', '焔', '紅蓮'], ['蒼流', '氷刃', '潮'], ['翠風', '森羅', '碧'], ['極光', '聖', '輝'], ['冥', '黒', '常闇']];
+  const TYPE_NAME = { 0: '進化用', 1: 'バランス', 2: '体力', 3: '回復', 4: 'ドラゴン', 5: '神', 6: '攻撃', 7: '悪魔', 8: 'マシン', 12: '能力覚醒用', 14: '強化合成用', 15: '売却用' };
+  const TYPE_NOUN = { 1: '覇王', 2: '守護者', 3: '聖者', 4: '龍王', 5: '神帝', 6: '闘神', 7: '魔王', 8: '機神' };
   const MATERIAL_TYPES = new Set([0, 12, 14, 15]);
+  const WEAPON_AWOKEN = new Set([83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 138]);
+  // タイプID -> 潜在キラー(潜在覚醒ID) / 各タイプに対するキラー対象
+  const TYPE_TO_LATENT = { 5: 20, 4: 21, 7: 22, 8: 23, 1: 24, 6: 25, 2: 26, 3: 27 };
+  const KILL_TARGETS = { 5: [7], 4: [8, 3], 7: [5], 8: [5, 1], 1: [5, 4, 7, 8, 1, 6, 2, 3], 6: [7, 2], 2: [8, 3], 3: [4, 6] };
+  const LIMIT120 = [10, 5, 5];
+  const PLUS = [990, 495, 297];
 
-  // 覚醒スキル: id -> [名前, 短縮, カテゴリ, 重複可]
+  // ---- 覚醒スキル名 (index = 覚醒ID) ----
+  const AWK_JA = ["？", "HP強化", "攻撃強化", "回復強化", "火ダメージ軽減", "水ダメージ軽減", "木ダメージ軽減", "光ダメージ軽減", "闇ダメージ軽減", "自動回復", "バインド耐性", "暗闇耐性", "お邪魔耐性", "毒耐性", "火ドロップ強化", "水ドロップ強化", "木ドロップ強化", "光ドロップ強化", "闇ドロップ強化", "操作時間延長", "バインド回復", "スキルブースト", "火属性強化", "水属性強化", "木属性強化", "光属性強化", "闇属性強化", "2体攻撃", "封印耐性", "回復ドロップ強化", "マルチブースト", "ドラゴンキラー", "神キラー", "悪魔キラー", "マシンキラー", "バランスキラー", "攻撃キラー", "体力キラー", "回復キラー", "進化用キラー", "能力覚醒用キラー", "強化合成用キラー", "売却用キラー", "コンボ強化", "ガードブレイク", "追加攻撃", "チームHP強化", "チーム回復強化", "ダメージ無効貫通", "覚醒アシスト", "超追加攻撃", "スキルチャージ", "バインド耐性+", "操作時間延長+", "雲耐性", "操作不可耐性", "スキルブースト+", "HP50%以上強化", "HP50%以下強化", "回復L字消し", "L字消し攻撃", "超コンボ強化", "コンボドロップ", "スキルボイス", "ダンジョンボーナス", "HP弱化", "攻撃弱化", "回復弱化", "暗闇耐性+", "お邪魔耐性+", "毒耐性+", "お邪魔ドロップの加護", "毒ドロップの加護", "火コンボ強化", "水コンボ強化", "木コンボ強化", "光コンボ強化", "闇コンボ強化", "十字消し攻撃", "3色攻撃強化", "4色攻撃強化", "5色攻撃強化", "超つなげ消し強化", "ドラゴンタイプ追加", "神タイプ追加", "悪魔タイプ追加", "マシンタイプ追加", "バランスタイプ追加", "攻撃タイプ追加", "体力タイプ追加", "回復タイプ追加", "副属性変更・火", "副属性変更・水", "副属性変更・木", "副属性変更・光", "副属性変更・闇", "2体攻撃+", "スキルチャージ+", "自動回復+", "火ドロップ強化+", "水ドロップ強化+", "木ドロップ強化+", "光ドロップ強化+", "闇ドロップ強化+", "回復ドロップ強化+", "スキルブーストマイナス", "浮遊", "コンボ強化+", "L字消し攻撃+", "ダメージ無効貫通+", "十字消し攻撃+", "超コンボ強化+", "3色攻撃強化+", "4色攻撃強化+", "5色攻撃強化+", "バインド回復+", "火列強化×3", "水列強化×3", "木列強化×3", "光列強化×3", "闇列強化×3", "火コンボ強化+", "水コンボ強化+", "木コンボ強化+", "光コンボ強化+", "闇コンボ強化+", "T字消し攻撃", "全パラメータ強化", "陽の加護", "陰の加護", "熟成", "部位破壊ボーナス", "アフタヌーンティー", "火水同時攻撃", "水木同時攻撃", "木火同時攻撃", "スキル遅延耐性", "5色ドロップ強化", "アシスト共鳴", "自力", "操作時間変更耐性", "達人多色強化", "全パラメータ強化+", "加速", "超絶コンボ強化", "希望のソウル", "勇気のソウル", "幸運のソウル", "アシスト無効耐性", "火縦消し攻撃", "水縦消し攻撃", "木縦消し攻撃", "光縦消し攻撃", "闇縦消し攻撃"];
+  const SHORT = {
+    1: 'HP', 2: '攻', 3: '回', 9: '自回', 10: 'バ耐', 11: '暗耐', 12: '邪耐', 13: '毒耐', 19: '時間', 20: 'バ回', 21: 'SB', 27: '2体', 28: '封耐', 29: '回ド', 30: 'マルチ',
+    43: 'コン', 44: 'ガード', 45: '追撃', 46: 'T-HP', 47: 'T-回', 48: '貫通', 49: 'アシスト', 50: '超追', 51: 'SC', 52: 'バ耐+', 53: '時間+', 54: '雲耐', 55: '不可耐',
+    56: 'SB+', 57: 'HP↑', 58: 'HP↓', 59: '回L', 60: 'L攻', 61: '超コン', 62: 'コンド', 63: 'ボイス', 64: 'ボーナス', 68: '暗耐+', 69: '邪耐+', 70: '毒耐+',
+    78: '十字', 82: 'つなげ', 96: '2体+', 97: 'SC+', 98: '自回+', 104: '回ド+', 105: 'アンチSB', 106: '浮遊', 107: 'コン+', 108: 'L攻+', 109: '貫通+', 110: '十字+',
+    111: '超コン+', 115: 'バ回+', 126: 'T攻', 127: '全能', 130: '熟成', 131: '部位', 132: '紅茶', 136: '遅延耐', 137: '5色', 138: '共鳴', 139: '自力', 140: '時変耐',
+    141: '達人', 142: '全能+', 143: '加速', 144: '超絶', 145: '希望', 146: '勇気', 147: '幸運', 148: '無効耐',
+  };
   const AWK = {};
-  function defAwk(id, name, short, cat, dup) { AWK[id] = [name, short, cat, !!dup]; }
-  defAwk(1, 'HP強化', 'HP', 'hp', 1); defAwk(2, '攻撃強化', '攻', 'atk', 1); defAwk(3, '回復強化', '回', 'rcv', 1);
-  ATTR.forEach((a, i) => {
-    defAwk(4 + i, a + 'ダメージ軽減', a + '軽', 'def', 1);
-    defAwk(14 + i, a + 'ドロップ強化', a + 'ド', 'orb', 1);
-    defAwk(22 + i, a + '列強化', a + '列', 'atk', 1);
-    defAwk(99 + i, a + 'ドロップ強化+', a + 'ド+', 'orb', 1);
-  });
-  defAwk(9, '自動回復', '自回', 'rcv', 1);
-  defAwk(10, 'バインド耐性', 'バ耐', 'res', 1); defAwk(11, '暗闇耐性', '暗耐', 'res', 1);
-  defAwk(12, 'お邪魔耐性', '邪耐', 'res', 1); defAwk(13, '毒耐性', '毒耐', 'res', 1);
-  defAwk(19, '操作時間延長', '時間', 'time', 1); defAwk(20, 'バインド回復', 'バ回', 'res', 1);
-  defAwk(21, 'スキルブースト', 'SB', 'skill', 1); defAwk(27, '2体攻撃', '2体', 'atk', 1);
-  defAwk(28, '封印耐性', '封耐', 'res', 1); defAwk(29, '回復ドロップ強化', '回ド', 'orb', 1);
-  defAwk(30, 'マルチブースト', 'マルチ', 'misc', 0);
-  ['ドラゴン', '神', '悪魔', 'マシン', 'バランス', '攻撃', '体力', '回復', '進化用', '能力覚醒用', '強化合成用', '売却用']
-    .forEach((n, i) => defAwk(31 + i, n + 'キラー', n.slice(0, 2) + 'K', 'kill', 1));
-  defAwk(43, 'コンボ強化', 'コン', 'combo', 1); defAwk(44, 'ガードブレイク', 'ガード', 'atk', 0);
-  defAwk(45, '追加攻撃', '追撃', 'atk', 1); defAwk(46, 'チームHP強化', 'T-HP', 'hp', 1);
-  defAwk(47, 'チーム回復強化', 'T-回', 'rcv', 1); defAwk(48, 'ダメージ無効貫通', '貫通', 'atk', 1);
-  defAwk(50, '超追加攻撃', '超追', 'atk', 1); defAwk(51, 'スキルチャージ', 'SC', 'skill', 1);
-  defAwk(52, 'バインド耐性+', 'バ耐+', 'res', 1); defAwk(53, '操作時間延長+', '時間+', 'time', 1);
-  defAwk(54, '雲耐性', '雲耐', 'res', 1); defAwk(55, '操作不可耐性', '不可耐', 'res', 1);
-  defAwk(56, 'スキルブースト+', 'SB+', 'skill', 1); defAwk(57, 'HP80%以上強化', 'HP↑', 'atk', 0);
-  defAwk(58, 'HP50%以下強化', 'HP↓', 'atk', 0); defAwk(59, 'L字消し軽減', 'L軽', 'def', 0);
-  defAwk(60, 'L字消し攻撃', 'L攻', 'atk', 1); defAwk(61, '超コンボ強化', '超コン', 'combo', 1);
-  defAwk(62, 'コンボドロップ生成', 'コンド', 'orb', 1); defAwk(63, 'スキルボイス', 'ボイス', 'misc', 0);
-  defAwk(64, 'ダンジョンボーナス', 'ボーナス', 'misc', 0); defAwk(68, '暗闇耐性+', '暗耐+', 'res', 1);
-  defAwk(69, 'お邪魔耐性+', '邪耐+', 'res', 1); defAwk(70, '毒耐性+', '毒耐+', 'res', 1);
-  defAwk(82, '超つなげ消し強化', 'つなげ', 'atk', 1); defAwk(111, '超コンボ強化+', '超コン+', 'combo', 1);
-  defAwk(126, 'T字消し攻撃', 'T攻', 'atk', 1); defAwk(130, '熟成', '熟成', 'misc', 1);
+  (function () {
+    const cat = (id) => {
+      if ([1, 46, 127, 142].includes(id)) return 'hp';
+      if ([3, 9, 29, 47, 98, 104].includes(id)) return 'rcv';
+      if ((id >= 4 && id <= 8) || id === 59) return 'def';
+      if ([10, 11, 12, 13, 28, 52, 54, 55, 68, 69, 70, 136, 140, 148].includes(id)) return 'res';
+      if ([21, 51, 56, 97, 105].includes(id)) return 'skill';
+      if ([19, 53].includes(id)) return 'time';
+      if ([43, 61, 107, 111, 144, 62, 141].includes(id) || (id >= 73 && id <= 77) || (id >= 121 && id <= 125)) return 'combo';
+      if ((id >= 14 && id <= 18) || (id >= 99 && id <= 103)) return 'orb';
+      if (id >= 31 && id <= 42) return 'kill';
+      if ([30, 49, 63, 64, 130, 131, 132, 138, 139, 143, 145, 146, 147].includes(id)) return 'misc';
+      return 'atk';
+    };
+    for (let i = 1; i < AWK_JA.length; i++) {
+      const n = AWK_JA[i];
+      AWK[i] = [n, SHORT[i] || (n.length > 3 ? n.slice(0, 3) : n), cat(i), true];
+    }
+  })();
+
+  // 属性ファミリー (覚醒ID群)
+  const FAMILIES = [[4, 5, 6, 7, 8], [14, 15, 16, 17, 18], [22, 23, 24, 25, 26], [73, 74, 75, 76, 77], [99, 100, 101, 102, 103], [116, 117, 118, 119, 120],
+    [121, 122, 123, 124, 125], [149, 150, 151, 152, 153]];
+  const AWK_ATTR = {};
+  FAMILIES.forEach((fam, fi) => fam.forEach((id, ai) => { AWK_ATTR[id] = [fi, ai]; }));
+  const PAIR_AWK = { 133: [0, 1], 134: [1, 2], 135: [2, 0] };
 
   // ---- 乱数 ----
   function hashSeed(str) {
     let h = 1779033703 ^ str.length;
-    for (let i = 0; i < str.length; i++) {
-      h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
-      h = (h << 13) | (h >>> 19);
-    }
-    h = Math.imul(h ^ (h >>> 16), 2246822507);
-    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909);
     return (h ^= h >>> 16) >>> 0;
   }
   function makeRng(seedStr) {
     let a = hashSeed(seedStr);
-    const f = function () {
+    return function () {
       a |= 0; a = (a + 0x6d2b79f5) | 0;
       let t = Math.imul(a ^ (a >>> 15), 1 | a);
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    return f;
   }
   const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
   function wpick(rng, items, wfn) {
@@ -88,22 +86,20 @@
     return items[items.length - 1];
   }
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const bit = (m, b) => (m >> b) & 1;
+  const pop = (n) => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
 
-  // ---- モンスター行 -> オブジェクト ----
   function toMon(r) {
     return {
-      id: r[0], name: r[1], alt: r[2],
-      attrs: [r[3], r[4], r[5]], types: [r[6], r[7], r[8]],
-      rarity: r[9], cost: r[10], hp: r[11], atk: r[12], rcv: r[13],
-      root: r[14], ult: !!(r[15] & 1), collab: !!(r[15] & 2),
+      id: r[0], name: r[1], alt: r[2], attrs: [r[3], r[4], r[5]], types: [r[6], r[7], r[8]],
+      rarity: r[9], cost: r[10], hp: r[11], atk: r[12], rcv: r[13], root: r[14],
+      ult: !!(r[15] & 1), collab: !!(r[15] & 2), assist: !!(r[15] & 4), weapon: !!(r[15] & 8), lb: !!(r[15] & 16),
       aMask: r[16], lMask: r[17], awk: r[18] || [], sa: r[19] || [],
     };
   }
 
-  // 名前の「核」部分 (〈〉【】や二つ名を除く)
+  // 名前の「核」部分
   function coreName(name) {
-    let s = name.replace(/[〈<＜【\[（(][^〉>＞】\]）)]*[〉>＞】\]）)]/g, '').trim();
+    let s = String(name).replace(/[〈<＜【\[（(][^〉>＞】\]）)]*[〉>＞】\]）)]/g, '').trim();
     if (s.includes('＆')) s = s.split('＆').pop().trim();
     if (s.includes('・')) {
       const parts = s.split('・').filter(Boolean);
@@ -111,7 +107,7 @@
       s = last.length >= 2 ? last : parts.join('・');
     }
     s = s.replace(/[ 　]+/g, '');
-    return s.length ? s : name;
+    return s.length ? s : String(name);
   }
   function mixName(a, b, rng) {
     const A = Array.from(a), B = Array.from(b);
@@ -119,311 +115,215 @@
     const ka = Math.max(1, Math.round(A.length * (0.4 + rng() * 0.2)));
     const kb = Math.max(1, Math.round(B.length * (0.4 + rng() * 0.2)));
     let out = A.slice(0, ka).join('') + B.slice(B.length - kb).join('');
-    // 長音・小書きで始まる/連続する不自然さを軽減
     out = out.replace(/ー{2,}/g, 'ー');
-    if (out.length > 9) out = out.slice(0, 9);
+    if (Array.from(out).length > 9) out = Array.from(out).slice(0, 9).join('');
     return out;
   }
 
-  // ---- メタ情報ヘルパー ----
-  function wlist(list, fallback) {
-    return list && list.length ? list : fallback;
+  // ---- 属性/タイプの置換 (テンプレート -> 合成キャラ) ----
+  function buildMap(tList, fList, size, avoid) {
+    // テンプレートの属性(タイプ) -> 合成キャラの属性(タイプ)。異なる要素が同じ先に潰れないようにする
+    const map = {};
+    const used = new Set();
+    const spare = (avoid || []).filter((x, i, a) => a.indexOf(x) === i);
+    const take = (want) => {
+      if (want !== undefined && want >= 0 && !used.has(want)) { used.add(want); return want; }
+      const c = spare.find((x) => !used.has(x));
+      if (c !== undefined) { used.add(c); return c; }
+      return want >= 0 ? want : fList[0];
+    };
+    tList.forEach((ta, i) => { if (map[ta] === undefined) map[ta] = take(fList[i]); });
+    for (let s = 0; s < size; s++) { if (map[s] === undefined) map[s] = take(undefined); }
+    return map;
   }
-  function sampleList(rng, list, fallback) {
-    const l = wlist(list, fallback);
-    return wpick(rng, l, (e) => e[1])[0];
-  }
-  function attrTag(a) { return '[' + ATTR[a] + ']'; }
-
-  // ---- アクティブスキル ----
-  const SKILL_NOUN = ['フュージョン・バースト', 'ジェミニ・ドライブ', 'クロスオーバー', 'レゾナンス', 'ユニゾン・ブレイク',
-    'ゲネシス', 'インフィニティ・ゲート', 'コンバージェンス', 'アルカナ・ユニオン', 'カオス・ブレンド'];
-
-  function genActive(rng, ctx, opts) {
-    opts = opts || {};
-    const { attrs, meta, A, B } = ctx;
-    const inh = (b) => 1 + 1.3 * bit(A.aMask, b) + 1.3 * bit(B.aMask, b);
-    const comps = [
-      { id: 'cap', kind: 'dur', bit: 0, w: 3.0 }, { id: 'reduce', kind: 'dur', bit: 1, w: 2.2 },
-      { id: 'board', kind: 'dur', bit: 4, w: 1.0 }, { id: 'atk', kind: 'dur', bit: 5, w: 1.2 },
-      { id: 'time', kind: 'dur', bit: 12, w: 0.9 }, { id: 'nofall', kind: 'dur', bit: 11, w: 0.9 },
-      { id: 'pierce', kind: 'dur', bit: 14, w: 1.6 },
-      { id: 'convert', kind: 'inst', bit: 2, w: 3.0 }, { id: 'charge', kind: 'inst', bit: 3, w: 2.0 },
-      { id: 'cleanse', kind: 'inst', bit: 6, w: 1.8 }, { id: 'heal', kind: 'inst', bit: 8, w: 0.8 },
-      { id: 'hpcut', kind: 'inst', bit: 9, w: 0.5 }, { id: 'enhance', kind: 'inst', bit: 10, w: 0.8 },
-      { id: 'shuffle', kind: 'inst', bit: 15, w: 0.3 }, { id: 'attack', kind: 'inst', bit: 7, w: 0.6 },
-    ].map((c) => ({ ...c, w: c.w * inh(c.bit) }));
-
-    const maxN = opts.maxComponents || 4;
-    const minN = opts.minComponents || 2;
-    let n = clamp(wpick(rng, [2, 3, 4], (k) => (k === 3 ? 0.5 : 0.25)), minN, maxN);
-    const chosen = [];
-    const pool = comps.filter((c) => !(opts.exclude || []).includes(c.id));
-    while (chosen.length < n && pool.length) {
-      const c = wpick(rng, pool, (x) => x.w);
-      pool.splice(pool.indexOf(c), 1);
-      chosen.push(c.id);
-    }
-    if (chosen.includes('heal') && chosen.includes('hpcut')) chosen.splice(chosen.indexOf('heal'), 1);
-    if (!chosen.some((c) => ['convert', 'charge', 'cleanse', 'attack', 'heal', 'enhance', 'shuffle', 'hpcut'].includes(c)) && !chosen.includes('cap')) {
-      chosen.push('convert');
-    }
-    const has = (id) => chosen.includes(id);
-
-    const t = clamp(has('cap') ? wpick(rng, [2, 3, 4, 5, 6], (k) => (k === 3 || k === 4 ? 3 : 1.5)) : wpick(rng, [1, 2, 3, 4, 5], (k) => (k <= 3 ? 2 : 1)), 1, 8);
-    const [main, sub, third] = attrs;
-    const colorsPool = [main, sub].filter((v, i, a) => v >= 0 && a.indexOf(v) === i);
-    if (third >= 0 && !colorsPool.includes(third) && rng() < 0.4) colorsPool.push(third);
-
-    const durParts = [];
-    let capVal = 0;
-    if (has('board')) durParts.push(rng() < 0.65 ? '盤面が7×6マス' : '盤面が6×5マス');
-    if (has('time')) durParts.push('操作時間が' + pick(rng, [1.5, 2, 3]) + '倍');
-    if (has('nofall')) durParts.push('落ちコンなし');
-    if (has('atk')) durParts.push(rng() < 0.5 ? ATTR[main] + '属性の攻撃力が' + pick(rng, [1.5, 2, 2.5, 3]) + '倍' : '全員の攻撃力が' + pick(rng, [1.5, 2]) + '倍');
-    if (has('reduce')) durParts.push('受けるダメージを軽減(' + pick(rng, [25, 35, 50, 75]) + '％)');
-    if (has('pierce')) durParts.push('ダメージ無効を貫通');
-    if (has('cap')) {
-      capVal = sampleList(rng, meta.caps, [[300, 1], [500, 1], [250, 1], [200, 1], [99, 1]]);
-      const fmt = capVal >= 10000 ? capVal / 10000 + '兆' : capVal + '億';
-      durParts.push('自分のダメージ上限値が' + fmt);
-    }
-    const inst = [];
-    if (has('hpcut')) inst.push(capVal >= 500 && rng() < 0.4 ? 'HPが1になる。' : 'HPが' + pick(rng, [20, 30, 50]) + '％減少。');
-    const cols = colorsPool.map(attrTag).concat(rng() < 0.4 ? ['[回復]'] : []);
-    if (has('convert')) {
-      if (rng() < 0.3) {
-        inst.push(pick(rng, ['上段横2列', '下段横2列', '左端縦2列', '右端縦2列']) + 'を' + attrTag(main) + 'ドロップに変化。');
-      } else {
-        const colorTxt = cols.slice(0, 3).join('');
-        inst.push('ロックを解除し、' + (rng() < 0.5 ? '全ドロップを' : '盤面を') + colorTxt + 'に変化。');
-      }
-    }
-    if (has('enhance')) inst.push('全ドロップを強化。');
-    if (has('shuffle')) inst.push('全ドロップを入れ替える。');
-    if (has('attack')) inst.push('敵全体に攻撃力×' + pick(rng, [10, 20, 50, 100]) + '倍の' + ATTR[main] + '属性攻撃。');
-    if (has('charge')) inst.push('自分以外のスキルが' + wpick(rng, [1, 2, 3, 4, 5], (k) => (k <= 3 ? 3 : 1)) + 'ターン溜まる。');
-    if (has('cleanse')) inst.push(rng() < 0.6 ? '消せないドロップ、バインド、覚醒無効を全回復。' : 'バインド、覚醒無効を全回復。');
-    if (has('heal')) inst.push(rng() < 0.5 ? 'HPを全回復。' : 'HPを' + pick(rng, [50, 100, 150]) + '％回復。');
-
-    const pre = inst.filter((s) => s.startsWith('HP'));
-    const post = inst.filter((s) => !s.startsWith('HP'));
-    const sentences = [];
-    sentences.push(...pre);
-    if (durParts.length) sentences.push(t + 'ターンの間、' + durParts.join('、') + '。');
-    sentences.push(...post);
-    let desc = sentences.join('');
-    if (opts.evolveSuffix) desc += 'スキルが進化。';
-
-    // クールタイム (現環境の分布を参照し、効果量に応じて調整)
-    const power = chosen.length * 1.6 + (capVal >= 300 ? 1.5 : 0) + (has('charge') ? 0.5 : 0) + (has('convert') ? 0.8 : 0);
-    let target = clamp(Math.round(2 + power + rng() * 3), 2, 22);
-    if (opts.cdScale) target = Math.max(2, Math.round(target * opts.cdScale));
-    const cdList = wlist(meta.cooldowns, [[[4, 4], 1], [[6, 6], 1], [[10, 6], 1], [[15, 15], 1]]);
-    const cd = wpick(rng, cdList, (e) => e[1] * Math.exp(-Math.abs(e[0][1] - target) / 2.2))[0];
-    let cdMax = cd[0], cdMin = cd[1];
-    if (rng() < 0.15 && cdMin > 3 && cdMax === cdMin) { cdMax = cdMin + pick(rng, [3, 4, 6]); }
-
-    const prefix = pick(rng, ATTR_SKILL_PREFIX[main]);
-    const name = prefix + '・' + pick(rng, SKILL_NOUN);
-    return { name, desc, cdMax, cdMin, components: chosen, capVal };
-  }
-
-  // ---- リーダースキル ----
-  const LS_NAME = ['双極の覇道', '融合の極み', '共鳴する双星', '交わる運命', '二重螺旋の継承', '混成の祝福', '超越のシンクロ', '無限連鎖の王道'];
-
-  function genLeader(rng, ctx) {
-    const { attrs, meta, A, B } = ctx;
-    const inh = (b) => 1 + 1.3 * bit(A.lMask, b) + 1.3 * bit(B.lMask, b);
-    const [main, sub] = attrs;
-    const sameAttr = main === sub;
-    const conds = [
-      { id: 'drop', w: 3.0 * inh(3) }, { id: 'multi', w: sameAttr ? 0 : 2.2 * inh(4) },
-      { id: 'shape', w: 1.6 * inh(9) }, { id: 'combo', w: 1.2 * inh(10) }, { id: 'always', w: 0.4 },
-    ];
-    const cond = wpick(rng, conds, (c) => c.w).id;
-    const board = rng() < 0.18 * inh(5);
-    const a = rng() < 0.7 ? main : sub;
-    let condTxt = '';
-    if (cond === 'drop') condTxt = attrTag(a) + 'を' + pick(rng, [4, 5, 5, 6]) + '個つなげて消すと';
-    else if (cond === 'multi') condTxt = attrTag(main) + '、' + attrTag(sub) + 'の同時攻撃で';
-    else if (cond === 'shape') {
-      condTxt = pick(rng, ['[' + ATTR[a] + '縦消し攻撃]発動で', '[2体攻撃]発動で', '[L字消し攻撃]発動で', '[' + ATTR[a] + '横消し攻撃]発動で']);
-    } else if (cond === 'combo') condTxt = attrTag(a) + 'の' + pick(rng, [2, 3, 4]) + 'コンボ以上で';
-    else condTxt = '';
-
-    const x = sampleList(rng, meta.atkMult, [[35, 1], [55, 1], [100, 1], [150, 1]]);
-    const pieces = [];
-    if (rng() < Math.min(0.95, 0.85 * inh(0) / 1.6)) {
-      const p = sampleList(rng, meta.reduce, [[50, 1], [82, 1]]);
-      pieces.push(p === 50 ? 'ダメージを半減' : 'ダメージを' + p + '％軽減');
-    }
-    pieces.push('攻撃力が' + x + '倍');
-    if (rng() < 0.3 * inh(7)) pieces.push('回復力が' + pick(rng, [2, 3, 4, 5]) + '倍');
-    if (rng() < 0.5 * inh(2)) pieces.push(sampleList(rng, meta.comboAdd, [[3, 1], [4, 1]]) + 'コンボ加算');
-    if (rng() < 0.5 * inh(1)) pieces.push('固定' + sampleList(rng, meta.fixedDmg, [[1500, 1], [2000, 1]]) + '万ダメージ');
-
-    let desc = (board ? '【7×6マス】' : '') + (cond === 'always' ? '毒ダメージを無効化。' : '') + condTxt + pieces.join('、') + '。';
-    if (rng() < 0.85 * Math.min(1.6, inh(6))) {
-      const h = sampleList(rng, meta.hpMult, [[2.8, 1], [1.4, 1]]);
-      const target = sameAttr ? attrTag(main) : (rng() < 0.5 ? attrTag(main) : attrTag(main) + attrTag(sub));
-      desc += target + '属性のHPが' + h + '倍。';
-    }
-    return { name: pick(rng, LS_NAME), desc, atkMult: x };
-  }
-
-  // ---- 覚醒 ----
-  function genAwakenings(rng, ctx) {
-    const { A, B, meta } = ctx;
-    const freq = meta.awakeningFreq || {};
-    const weight = {};
-    Object.keys(AWK).forEach((id) => { weight[id] = 0.15 + (freq[id] || 0) * 3; });
-    [A, B].forEach((m, idx) => m.awk.forEach((id) => { if (AWK[id]) weight[id] = (weight[id] || 0) + (idx === 0 ? 3.2 : 2.6); }));
-    const ids = Object.keys(weight).map(Number);
-    const res = [];
-    const count = {};
-    let guard = 0;
-    while (res.length < 9 && guard++ < 500) {
-      const id = wpick(rng, ids, (k) => {
-        const c = count[k] || 0;
-        if (c >= (AWK[k][3] ? 3 : 1)) return 0;
-        return weight[k] * (c ? 0.55 : 1);
-      });
-      res.push(id);
-      count[id] = (count[id] || 0) + 1;
-    }
-    // 現環境ではスキブ系が標準: 無ければ1つ入れ替える
-    if (!res.includes(56) && !res.includes(21)) res[Math.floor(rng() * res.length)] = 56;
-    // 並びは重要度順(スキブ/耐性を前方、ボイスを末尾)
-    const rank = (id) => ({ skill: 0, res: 1, time: 2, combo: 3, atk: 4, orb: 5, hp: 6, rcv: 6, def: 7, kill: 8, misc: 9 }[AWK[id][2]] || 5);
-    res.sort((p, q) => rank(p) - rank(q) || p - q);
-    if (res.includes(63)) { res.splice(res.indexOf(63), 1); res.push(63); }
-    return res;
-  }
-
-  function genSuper(rng, ctx) {
-    const { A, B, meta } = ctx;
-    const freq = meta.superFreq || {};
-    const weight = {};
-    Object.keys(freq).forEach((id) => { if (AWK[id]) weight[id] = 0.2 + freq[id] * 3; });
-    [A, B].forEach((m, idx) => m.sa.forEach((id) => { if (AWK[id]) weight[id] = (weight[id] || 0) + (idx === 0 ? 3 : 2.4); }));
-    if (!weight[56]) weight[56] = 1;
-    const ids = Object.keys(weight).map(Number);
-    const countDist = (meta.superCount || []).filter((e) => e[0] > 0);
-    const n = clamp(sampleList(rng, countDist, [[4, 1]]), 3, 6);
-    const out = [];
-    while (out.length < n && out.length < ids.length) {
-      const id = wpick(rng, ids.filter((k) => !out.includes(k)), (k) => weight[k]);
-      out.push(id);
-    }
+  const ATTR_RE = '[火水木光闇]';
+  function remapText(text, am, tm, typeKeys) {
+    if (!text) return text;
+    const ai = (c) => ATTR[am[ATTR.indexOf(c)]];
+    // [火コンボ強化] [水木同時攻撃] [火] など
+    let out = text.replace(/\[([火水木光闇]+)(コンボ強化|列強化|縦消し攻撃|同時攻撃)?\]/g, (m, a, suf) => '[' + Array.from(a).map(ai).join('') + (suf || '') + ']');
+    // 火属性 / 水を5個 / 闇の2コンボ / 火と水属性
+    out = out.replace(new RegExp('(' + ATTR_RE + ')(?=(?:と' + ATTR_RE + ')*(?:属性|ドロップ|を\\d+個|の\\d+コンボ))', 'g'), (c) => ai(c));
+    out = out.replace(/\[(ドラゴン|神|悪魔|マシン|バランス|攻撃|体力|回復)タイプ\]/g, (m, t) => {
+      const id = typeKeys[t];
+      return id !== undefined && tm[id] !== undefined ? '[' + TYPE_NAME[tm[id]] + 'タイプ]' : m;
+    });
     return out;
+  }
+  const TYPE_KEYS = {};
+  Object.keys(TYPE_NAME).forEach((k) => { TYPE_KEYS[TYPE_NAME[k]] = +k; });
+  function remapAwk(id, am) {
+    if (AWK_ATTR[id]) { const [fi, ai] = AWK_ATTR[id]; return FAMILIES[fi][am[ai]]; }
+    if (PAIR_AWK[id]) {
+      const [a, b] = PAIR_AWK[id]; const na = am[a], nb = am[b];
+      for (const k of Object.keys(PAIR_AWK)) { const p = PAIR_AWK[k]; if ((p[0] === na && p[1] === nb) || (p[0] === nb && p[1] === na)) return +k; }
+      return 79; // 3色攻撃強化で代替
+    }
+    return id;
+  }
+
+  // ---- 環境 ----
+  const envCache = new WeakMap();
+  function prep(env) {
+    if (envCache.has(env)) return envCache.get(env);
+    const T = env.templates;
+    const freq = {}; const saFreq = {};
+    T.forEach((t) => { new Set(t.awk).forEach((i) => { freq[i] = (freq[i] || 0) + 1; }); new Set(t.sa).forEach((i) => { saFreq[i] = (saFreq[i] || 0) + 1; }); });
+    const scores = T.map(score).sort((a, b) => a - b);
+    const p = { freq, saFreq, scores };
+    envCache.set(env, p);
+    return p;
+  }
+  function atkMult(d) { const m = /攻撃力が(\d+(?:\.\d+)?)倍/.exec(d || ''); return m ? parseFloat(m[1]) : 1; }
+  function capOf(d) { const m = /上限値が(\d+)(億|兆)/.exec(d || ''); return m ? parseInt(m[1], 10) * (m[2] === '兆' ? 10000 : 1) : 0; }
+  function score(t) { return Math.log(1 + atkMult(t.ls.d)) * 6 + Math.log(1 + capOf(t.as.d)) * 2 + (t.sa ? t.sa.length : 0) * 0.5 + t.atk / 1500; }
+  function percentile(q, v) { let i = 0; while (i < 100 && q[i] < v) i++; return i; }
+
+  function genSkillName(rng, base, main) {
+    const noun = pick(rng, ['ブレイク', 'ストーム', 'インパクト', 'ブースト', 'クロス', 'フュージョン', 'レゾナンス', 'ノヴァ', 'ジェネシス', 'オーバードライブ', 'ゲート', 'リバース']);
+    const pre = rng() < 0.5 ? pick(rng, ATTR_SKILL_PREFIX[main]) : Array.from(base).slice(0, 4).join('');
+    return pre + '・' + noun;
+  }
+  const LS_NAME = ['双極の覇道', '融合の極み', '共鳴する双星', '交わる運命', '二重螺旋の継承', '混成の祝福', '超越のシンクロ', '無限連鎖の王道', '契約の継承者', '次元を超えし絆'];
+
+  function latentPlan(types) {
+    const ids = [];
+    types.slice(0, 2).forEach((t) => { (KILL_TARGETS[t] || []).slice(0, 1).forEach((target) => { const l = TYPE_TO_LATENT[target]; if (l && !ids.includes(l)) ids.push(l); }); });
+    if (ids.length < 2) { const alt = TYPE_TO_LATENT[(types[0] === 4 ? 8 : 7)]; if (alt && !ids.includes(alt)) ids.push(alt); }
+    return ids.slice(0, 2).map((id) => ({ id, w: 2 })).concat([{ id: 11, w: 1 }, { id: 4, w: 1 }]);
   }
 
   // ---- 本体 ----
-  function generate(rowA, rowB, variant, meta) {
-    meta = meta || {};
+  function generate(rowA, rowB, variant, meta, env) {
     variant = variant || 0;
     const A = typeof rowA.id === 'number' ? rowA : toMon(rowA);
     const B = typeof rowB.id === 'number' ? rowB : toMon(rowB);
     const rng = makeRng(A.id + 'x' + B.id + '#' + variant);
+    if (!env || !env.templates || !env.templates.length) throw new Error('env missing');
+    const P = prep(env);
+    const T = env.templates, N = T.length;
 
-    // 属性
-    const main = A.attrs[0];
-    const sub = B.attrs[0];
+    // 属性・タイプ
+    const main = A.attrs[0] >= 0 ? A.attrs[0] : 0;
+    const sub = B.attrs[0] >= 0 ? B.attrs[0] : main;
     const thirdCand = [A.attrs[1], B.attrs[1]].filter((v) => v >= 0);
     const third = thirdCand.length && rng() < 0.5 ? pick(rng, thirdCand) : -1;
     const attrs = [main, sub, third];
-
-    // タイプ
-    const tcand = [A.types[0], B.types[0], A.types[1], B.types[1], A.types[2], B.types[2]]
-      .filter((t) => t >= 0 && !MATERIAL_TYPES.has(t));
+    const tcand = [A.types[0], B.types[0], A.types[1], B.types[1], A.types[2], B.types[2]].filter((t) => t >= 0 && !MATERIAL_TYPES.has(t));
     const types = [];
     tcand.forEach((t) => { if (!types.includes(t) && types.length < 3) types.push(t); });
     if (!types.length) types.push(1);
 
-    // ステータス (両親のブレンド + 現環境の中央値へ少し寄せる)
-    const med = meta.median || {};
-    const blend = (k) => {
-      const base = A[k] * 0.55 + B[k] * 0.45;
-      const m = med[k] || base;
-      return Math.round((base * 0.8 + m * 0.2) * (0.97 + rng() * 0.07));
+    // テンプレート選択 (新しいほど選ばれやすい + 親の特性/タイプが近いほど)
+    const wT = (t, i, fm) => {
+      const rec = 0.25 + Math.pow(i / (N - 1), 2) * 2;
+      const share = t.t.filter((x) => types.includes(x)).length;
+      const sim = fm === 'l' ? pop(A.lMask & t.lm) + pop(B.lMask & t.lm) : pop(A.aMask & t.am) + pop(B.aMask & t.am);
+      return rec * (1 + 0.5 * share) * (1 + 0.12 * sim) * (A.collab || B.collab ? 1 : (t.collab ? 0.7 : 1));
     };
-    const stats = { hp: blend('hp'), atk: blend('atk'), rcv: blend('rcv') };
-    const rarity = clamp(Math.max(A.rarity, B.rarity), 7, 10);
-    const cost = clamp(Math.round(((A.cost + B.cost) / 2) * 1.05 / 5) * 5, 30, 99);
+    const idx1 = wpick(rng, T.map((_, i) => i), (i) => wT(T[i], i, 'l'));
+    const T1 = T[idx1];
+    const idx2 = wpick(rng, T.map((_, i) => i), (i) => (i === idx1 ? 0 : wT(T[i], i, 'a')));
+    const T2 = T[idx2];
+
+    const attrAvoid = [main, sub, third, A.attrs[1], B.attrs[1], 0, 1, 2, 3, 4].filter((x) => x >= 0);
+    const fMapFor = (t) => buildMap(t.a, attrs, 5, attrAvoid);
+    const typeAvoid = types.concat([1, 2, 3, 4, 5, 6, 7, 8]);
+    const tMapFor = (t) => buildMap(t.t.length ? t.t : [1], types, 15, typeAvoid);
+    const m1 = fMapFor(T1), m2 = fMapFor(T2), tm1 = tMapFor(T1), tm2 = tMapFor(T2);
+    const r1 = (s) => remapText(s, m1, tm1, TYPE_KEYS), r2 = (s) => remapText(s, m2, tm2, TYPE_KEYS);
 
     // 名前
     const coreA = coreName(A.name), coreB = coreName(B.name);
     const baseName = mixName(coreA, coreB, rng);
     const noun = TYPE_NOUN[types[0]] || '覇者';
     const epithet = ATTR_ADJ[main] + 'の' + (rng() < 0.5 ? '融合' : '双極') + noun;
-    const ctx = { A, B, attrs, types, meta };
 
-    // 進化 / 非進化
-    const pEvo = clamp((meta.evoShare != null ? meta.evoShare : 0.5) + (A.ult ? 0.08 : 0) + (B.ult ? 0.08 : 0) - (A.collab || B.collab ? 0.15 : 0), 0.15, 0.85);
-    const evolves = rng() < pEvo;
+    // ステータス: テンプレートのLv99値を基準に、親の個性(全体に対する百分位)で±数%寄せる
+    const q = env.q;
+    const pc = (k) => (percentile(q[k], A[k]) + percentile(q[k], B[k])) / 200;
+    const baseStat = (k) => T1[k] * 0.65 + T2[k] * 0.35;
+    const amp = { hp: 0.14, atk: 0.14, rcv: 0.3 };
+    const lv99 = {};
+    ['hp', 'atk', 'rcv'].forEach((k) => { lv99[k] = Math.max(1, Math.round(baseStat(k) * (1 - amp[k] / 2 + amp[k] * pc(k)) * (0.985 + rng() * 0.03))); });
+    const lb = T1.lb;
+    const lv110 = {}, lv120 = {};
+    ['hp', 'atk', 'rcv'].forEach((k, i) => {
+      lv110[k] = lb ? Math.round(lv99[k] * (1 + lb / 100)) : null;
+      lv120[k] = lb ? Math.round(lv99[k] * (1 + (lb + LIMIT120[i]) / 100)) : null;
+    });
+    const stats = { lv99, lv110: lb ? lv110 : null, lv120: lb ? lv120 : null, plus: { hp: PLUS[0], atk: PLUS[1], rcv: PLUS[2] }, limitBreak: lb };
+    const rarity = T1.rar;
+    const cost = T1.cost;
 
-    const awakenings = genAwakenings(rng, ctx);
-    const superAwakenings = genSuper(rng, ctx);
-    const leader = genLeader(rng, ctx);
+    // リーダースキル(テンプレート1)
+    const leader = { name: pick(rng, LS_NAME), desc: r1(T1.ls.d) };
 
-    let active, evolving = null, forms;
-    const evolvingP = clamp(0.35 + (meta.evolvingSkillShare || 0), 0.25, 0.6);
-    if (evolves && rng() < evolvingP) {
-      const stageCount = rng() < 0.8 ? 2 : 3;
-      const stages = [];
-      for (let i = 0; i < stageCount; i++) {
-        const last = i === stageCount - 1;
-        const s = genActive(rng, ctx, last
-          ? { minComponents: 3, evolveSuffix: false }
-          : { maxComponents: 2, minComponents: 2, evolveSuffix: true, exclude: ['cap', 'attack'], cdScale: 0.8 });
-        stages.push(s);
-      }
-      // 後半ほど強い名前に
-      stages.forEach((s, i) => { s.name = s.name + (i === stages.length - 1 ? '・真' : (stageCount === 3 ? ['・壱', '・弐'][i] : '・序')); });
-      evolving = stages;
-      active = stages[stages.length - 1];
+    // スキル(テンプレート2)。進化スキルがあれば段階ごとに
+    const sName = genSkillName(rng, baseName, main);
+    let active, evolving = null;
+    if (T2.stages && T2.stages.length >= 2) {
+      evolving = T2.stages.map((s, i) => ({ name: genSkillName(rng, baseName, main), desc: r2(s.d), cdMax: s.c[0], cdMin: s.c[1] }));
+      active = evolving[evolving.length - 1];
     } else {
-      active = genActive(rng, ctx, {});
+      active = { name: sName, desc: r2(T2.as.d), cdMax: T2.as.c[0], cdMin: T2.as.c[1] };
+    }
+    active.capVal = capOf(active.desc);
+
+    // 覚醒: テンプレート1の並びを基本に、テンプレート2・親の覚醒を現環境で通用するものだけ混ぜる
+    const usable = (id) => AWK[id] && !WEAPON_AWOKEN.has(id) && (P.freq[id] || 0) >= 3;
+    let awakenings = T1.awk.map((id) => remapAwk(id, m1));
+    const extra = [];
+    T2.awk.forEach((id) => { const x = remapAwk(id, m2); if (usable(x)) extra.push([x, 2.2]); });
+    [[A, 1.4], [B, 1.1]].forEach(([m, w]) => m.awk.forEach((id) => { if (usable(id)) extra.push([id, w]); }));
+    const nRep = Math.min(extra.length, 2 + Math.floor(rng() * 3));
+    const protect = new Set([0]);
+    for (let r = 0; r < nRep; r++) {
+      const cand = wpick(rng, extra, (e) => e[1] * (1 + (P.freq[e[0]] || 0) / 40));
+      const slot = wpick(rng, awakenings.map((_, i) => i), (i) => (protect.has(i) ? 0 : (awakenings[i] === 56 || awakenings[i] === 52 ? 0.15 : 1)));
+      const cnt = awakenings.filter((x) => x === cand[0]).length;
+      if (cnt >= 3 || awakenings[slot] === cand[0]) continue;
+      awakenings[slot] = cand[0];
+    }
+    if (!awakenings.includes(56) && !awakenings.includes(21)) awakenings[awakenings.length - 1 - Math.floor(rng() * 3)] = 56;
+    const superAwakenings = T1.sa.map((id) => remapAwk(id, m1));
+    if (superAwakenings.length && rng() < 0.5) {
+      const ex = [];
+      T2.sa.forEach((id) => ex.push(remapAwk(id, m2)));
+      [A, B].forEach((m) => m.sa.forEach((id) => { if ((P.saFreq[id] || 0) >= 2) ex.push(id); }));
+      const c = ex.filter((x) => AWK[x] && !superAwakenings.includes(x));
+      if (c.length) superAwakenings[Math.floor(rng() * superAwakenings.length)] = pick(rng, c);
     }
 
+    // 進化
+    const evolves = !!T1.pre;
+    let forms;
     const finalName = evolves ? epithet + '・' + baseName : baseName;
+    const finalForm = { label: evolves ? '究極進化' : '非進化', name: finalName, rarity, awakenings, superAwakenings, active, leader, evolving };
     if (evolves) {
-      const baseSkill = genActive(rng, ctx, { maxComponents: 2, minComponents: 2, exclude: ['cap', 'pierce', 'attack'], cdScale: 1.4 });
-      const x0 = pick(rng, [2, 2.5, 3, 4]);
-      forms = [
-        {
-          label: '進化前', name: baseName, rarity: clamp(rarity - 2, 5, 8),
-          awakenings: awakenings.slice(0, 4), superAwakenings: [],
-          active: baseSkill, leader: { name: '兆しの力', desc: attrTag(main) + '属性の攻撃力が' + x0 + '倍。' },
-        },
-        { label: '究極進化', name: finalName, rarity, awakenings, superAwakenings, active, leader },
-      ];
-    } else {
-      forms = [{ label: '非進化', name: finalName, rarity, awakenings, superAwakenings, active, leader }];
-    }
+      const p = T1.pre;
+      const pAct = p.as ? { name: genSkillName(rng, baseName, sub), desc: r1(p.as.d), cdMax: p.as.c[0], cdMin: p.as.c[1] } : { name: '兆しの力', desc: '', cdMax: 0, cdMin: 0 };
+      const pLs = p.ls ? { name: '兆しの力', desc: r1(p.ls.d) } : { name: '兆しの力', desc: '' };
+      forms = [{ label: '進化前', name: baseName, rarity: p.rar, awakenings: (p.awk || []).map((id) => remapAwk(id, m1)), superAwakenings: [], active: pAct, leader: pLs, evolving: null }, finalForm];
+    } else forms = [finalForm];
 
-    // 合成ランク
-    const score = leader.atkMult * 0.35 + (stats.atk / 4000) * 20 + (stats.hp / 7000) * 15 + (active.capVal || 0) * 0.06 + superAwakenings.length * 2;
-    const rank = score >= 95 ? 'SS' : score >= 75 ? 'S' : score >= 55 ? 'A' : 'B';
+    const sc = score({ ls: { d: leader.desc }, as: { d: active.desc }, sa: superAwakenings, atk: lv99.atk });
+    const pr = percentile2(P.scores, sc);
+    const rank = pr >= 0.92 ? 'SS' : pr >= 0.7 ? 'S' : pr >= 0.35 ? 'A' : 'B';
 
     return {
-      seed: A.id + 'x' + B.id + '#' + variant, variant,
-      parents: [A, B], name: finalName, baseName, epithet, attrs, types, rarity, cost, stats,
-      evolves, evolving, forms, awakenings, superAwakenings, active, leader, rank,
-      latent: 8,
+      seed: A.id + 'x' + B.id + '#' + variant, variant, parents: [A, B], name: finalName, baseName, epithet, attrs, types, rarity, cost, stats,
+      evolves, evolving, forms, awakenings, superAwakenings, active, leader, rank, latent: 8, latentPlan: latentPlan(types),
+      templates: [T1.id, T2.id],
     };
   }
+  function percentile2(sorted, v) { let i = 0; while (i < sorted.length && sorted[i] < v) i++; return i / sorted.length; }
 
   // ---- Xポスト文 ----
-  function weightedLen(s) {
-    let n = 0;
-    for (const ch of s) n += ch.charCodeAt(0) <= 0x10ff ? 1 : 2;
-    return n;
-  }
+  function weightedLen(s) { let n = 0; for (const ch of s) n += ch.charCodeAt(0) <= 0x10ff ? 1 : 2; return n; }
   function buildPostText(r, url) {
     const A = r.parents[0], B = r.parents[1];
-    const aw = r.awakenings.map((id) => AWK[id][1]).slice(0, 9).join('/');
+    const aw = r.awakenings.map((id) => AWK[id][1]).join('/');
     const lines = [
       '【パズドラ合成】',
       coreName(A.name) + ' × ' + coreName(B.name),
@@ -433,26 +333,14 @@
       (r.evolves ? '進化あり' : '非進化') + (r.evolving ? '・スキル進化' : ''),
       '#パズドラ #パズドラ合成ラボ',
     ];
-    const budget = 280 - 24; // URLは23+改行
+    const budget = 280 - 24;
     let text = lines.join('\n');
-    // 長い場合は優先度の低い行から削る
-    const dropOrder = [4, 3, 5, 1];
-    for (const i of dropOrder) {
-      if (weightedLen(text) <= budget) break;
-      lines[i] = null;
-      text = lines.filter((l) => l !== null).join('\n');
-    }
-    if (weightedLen(text) > budget) {
-      let t = '';
-      for (const ch of text) { if (weightedLen(t + ch) > budget - 1) break; t += ch; }
-      text = t + '…';
-    }
+    for (const i of [4, 3, 5, 1]) { if (weightedLen(text) <= budget) break; lines[i] = null; text = lines.filter((l) => l !== null).join('\n'); }
+    if (weightedLen(text) > budget) { let t = ''; for (const ch of text) { if (weightedLen(t + ch) > budget - 1) break; t += ch; } text = t + '…'; }
     return { text, url, weighted: weightedLen(text) + 24 };
   }
 
-  const api = {
-    ATTR, TYPE_NAME, AWK, MATERIAL_TYPES, toMon, coreName, generate, buildPostText, weightedLen, makeRng, hashSeed,
-  };
+  const api = { ATTR, TYPE_NAME, AWK, AWK_JA, MATERIAL_TYPES, WEAPON_AWOKEN, TYPE_TO_LATENT, toMon, coreName, generate, buildPostText, weightedLen, makeRng, hashSeed, remapText, buildMap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PadEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
