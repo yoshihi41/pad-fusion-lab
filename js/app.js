@@ -654,7 +654,8 @@
   // ---------- init ----------
   function init() {
     if (!ROWS.length) {
-      $('#hint').textContent = 'キャラデータが見つかりません。python tools/build_data.py を実行して data/ を生成してください。';
+      $('#hint').innerHTML = 'キャラデータを読み込めませんでした。ページを再読み込み(Ctrl+F5 / 強制更新)してください。解決しない場合は <b>python tools/build_data.py</b> で data/ を生成してください。';
+      $('#hint').style.color = '#ffb4a8';
       return;
     }
     buildPicker('A'); buildPicker('B'); updateReady(); renderHistory(); buildSettings();
