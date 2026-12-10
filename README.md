@@ -21,12 +21,12 @@ HTML/CSS/JavaScript だけで動くので、ブラウザで開くだけで誰で
 | `tools/build_data.py` | 公開ゲームデータからキャラ一覧と「現環境の傾向」を生成 |
 | `js/engine.js` | 合成エンジン(シード付き乱数、傾向データに基づく生成) |
 | `js/app.js` / `css/style.css` | UI(Noto Sans JP、パズドラ風ポップデザイン) |
-| `.github/workflows/pages.yml` | データ生成 → テスト → GitHub Pages 公開(毎日自動更新) |
+| `.github/workflows/pages.yml` | データ生成 → テスト → `data/` を自動コミット(毎日更新) |
 
 ## 公開手順
-1. このリポジトリを GitHub に push
-2. Settings → Pages → Source を **GitHub Actions** に設定
-3. Actions の「Deploy to GitHub Pages」が完了すると公開URLが発行されます
+1. Settings → Pages → Source を **Deploy from a branch** (Branch: `main` / `/ (root)`) に設定
+2. 数分後に `https://<ユーザー名>.github.io/pad-fusion-lab/` で公開されます
+3. `data/` は GitHub Actions(`Update data`)が毎日自動で更新・コミットします
 
 ## 免責
 非公式のファンメイドツールです。「パズル&ドラゴンズ」の名称・キャラクター・画像の権利は

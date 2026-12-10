@@ -1,27 +1,24 @@
-name: Deploy to GitHub Pages
+name: Update data
+
+# GitHub Pages は「Deploy from a branch (main / root)」で公開します。
+# このワークフローは、キャラデータ(data/)を毎日自動更新してコミットし、
+# 変更時にエンジンのセルフテストを実行します。
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "data/**"
   schedule:
-    - cron: "0 20 * * *"   # 毎日 05:00 JST にデータを更新
+    - cron: "0 20 * * *"   # 毎日 05:00 JST
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
+  contents: write
 
 jobs:
-  deploy:
+  update:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,16 +28,14 @@ jobs:
         run: python tools/build_data.py
       - name: エンジンの動作テスト
         run: node tools/selftest.js
-      - name: 公開用ファイルをまとめる
+      - name: 変更があればコミット
         run: |
-          mkdir _site
-          cp -r index.html css js data _site/
-          touch _site/.nojekyll
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "データに変更なし"
+          else
+            git commit -m "データ更新 $(date -u +%Y-%m-%d)"
+            git push
+          fi
