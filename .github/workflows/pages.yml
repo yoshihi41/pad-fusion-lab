@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 jobs:
   update:
@@ -38,4 +39,8 @@ jobs:
           else
             git commit -m "データ更新 $(date -u +%Y-%m-%d)"
             git push
+            # Actionsからのpushでは公開側が自動更新されないことがあるため、明示的に再ビルド
+            gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Pages再ビルドを要求できませんでした(次回pushで反映されます)"
           fi
+        env:
+          GH_TOKEN: ${{ github.token }}
