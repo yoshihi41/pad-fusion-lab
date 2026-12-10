@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>パズドラ キャラ合成ラボ</title>
+<meta name="description" content="パズドラの全キャラから2体を選ぶと、現環境のスキル・リーダースキル・覚醒・超覚醒・進化まで自動生成する合成ツール。サーバー不要・無料。">
+<meta property="og:title" content="パズドラ キャラ合成ラボ">
+<meta property="og:description" content="2体を選んで合成！現環境の覚醒・スキル・リーダースキルまで自動生成。">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0b1b4a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23ff4b3a'/%3E%3Ccircle cx='24' cy='22' r='9' fill='%23fff' opacity='.5'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="stars" aria-hidden="true"></div>
+
+<header class="hero">
+  <div class="hero-orbs" aria-hidden="true">
+    <span class="orb o0">火</span><span class="orb o1">水</span><span class="orb o2">木</span><span class="orb o3">光</span><span class="orb o4">闇</span><span class="orb o5">回</span>
+  </div>
+  <h1 class="logo"><span>パズドラ</span><b>キャラ合成ラボ</b></h1>
+  <p class="lead">2体を選んで<em>合成！</em> 現環境のスキル・LS・覚醒・超覚醒・進化まで自動生成</p>
+</header>
+
+<main class="wrap">
+  <section class="pickers" aria-label="キャラ選択">
+    <div class="picker" id="pickA" data-side="A"></div>
+    <div class="plus" aria-hidden="true">×</div>
+    <div class="picker" id="pickB" data-side="B"></div>
+  </section>
+
+  <div class="actions">
+    <button class="btn btn-fuse" id="btnFuse" disabled>合成！</button>
+    <button class="btn btn-sub" id="btnRandom" type="button">🎲 ランダム2体</button>
+  </div>
+  <p class="hint" id="hint">キャラを2体選んでください(名前・ID・ひらがなでも検索できます)</p>
+
+  <section id="stage" class="stage" hidden aria-live="polite"></section>
+  <section id="history" class="history" hidden></section>
+</main>
+
+<footer class="foot">
+  <p>非公式のファンメイドツールです。パズル&amp;ドラゴンズの名称・キャラクター・画像の権利は ガンホー・オンライン・エンターテイメント株式会社 に帰属します。</p>
+  <p>キャラデータ: 公開されているゲームデータ(<a href="https://github.com/Mapaler/PADDashFormation" target="_blank" rel="noopener">Mapaler/PADDashFormation</a>)を元に生成。
+  生成されるスキル・LS・覚醒等は直近キャラの傾向から推測したもので、実際のゲーム内容とは関係ありません。</p>
+  <p id="metaNote" class="meta-note"></p>
+</footer>
+
+<script src="data/meta.js"></script>
+<script src="data/monsters.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
