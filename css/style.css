@@ -447,3 +447,7 @@ html.sp-awoken .pd-awcol .aw { background-size: 90px auto; background-position: 
 .panel, .picker { border-radius: 14px; }
 @media (max-width: 520px) { .pd-awcol .aw { width: 26px; height: 26px; } html.sp-awoken .pd-awcol .aw { background-size: 78px auto; background-position: 0 calc(var(--i) * -26px); } }
 .pd-art .pd-types { display: none; }
+.pd-artsrc { max-width: 360px; margin: 8px auto 0; }
+.pd-artsrc .note { margin: 0 0 6px; font-size: 11px; text-align: center; }
+.pd-upl { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.btn.sm { padding: 5px 10px; font-size: 12px; cursor: pointer; }

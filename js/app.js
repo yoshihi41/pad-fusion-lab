@@ -76,7 +76,7 @@
 
   // ---------- settings (AI画像) ----------
   const SKEY = 'padfusion.settings.v1';
-  const settings = Object.assign({ mode: 'fusion', provider: 'pollinations', openaiKey: '', geminiKey: '', geminiModel: 'gemini-2.5-flash-image', dailyLimit: 10 }, store.get(SKEY, {}));
+  const settings = Object.assign({ mode: 'fusion', provider: 'pollinations', openaiKey: '', geminiKey: '', geminiModel: 'gemini-2.5-flash-image', dailyLimit: 10, artUrl: 'https://d1kpnpud0qoyxf.cloudfront.net/media/portraits/{id5}.png' }, store.get(SKEY, {}));
   const saveSettings = () => store.set(SKEY, settings);
 
   // ---------- pickers ----------
@@ -363,14 +363,41 @@
     const idx = (id - 1) % 100;
     return { img, sx: (idx % 10) * 102 + 2, sy: Math.floor(idx / 10) * 102 + 2 };
   }
+  // 全身(キャラ全体)画像: ①ユーザーが読み込んだ画像 ②設定のURLテンプレート の順に探し、無ければアイコンで代替
+  const userArt = {}, artCache = {};
+  function loadImg(url, cors) { return new Promise((res) => { const i = new Image(); if (cors) i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; }); }
+  async function loadArt(id) {
+    if (userArt[id]) return userArt[id];
+    const t = (settings.artUrl || '').trim(); if (!t) return null;
+    if (!(id in artCache)) artCache[id] = loadImg(t.replace('{id5}', String(id).padStart(5, '0')).replace('{id}', String(id)), true).then((im) => (im && im.naturalWidth > 100 ? im : null));
+    return artCache[id];
+  }
   async function buildFusion(r) {
-    const [ia, ib] = await Promise.all([cardIcon(r.parents[0].id), cardIcon(r.parents[1].id)]);
-    if (!ia || !ib) return null;
-    const mk = (ic, p) => ({ cut: PadFusion.segment(ic.img, ic.sx, ic.sy), name: p.name + ' ' + (byId.get(p.id)[2] || ''), weapon: !!(byId.get(p.id)[15] & 8) });
+    const used = [];
+    const mk = async (p) => {
+      const art = await loadArt(p.id), row = byId.get(p.id);
+      let cut;
+      if (art) { try { cut = PadFusion.segment(art, 0, 0, art.naturalWidth, art.naturalHeight); used.push('全身'); } catch (e) { cut = null; } }
+      if (!cut) { const ic = await cardIcon(p.id); if (!ic) return null; cut = PadFusion.segment(ic.img, ic.sx, ic.sy); used.push('アイコン'); }
+      return { cut, name: p.name + ' ' + (row[2] || ''), weapon: !!(row[15] & 8) };
+    };
+    const [A, B] = await Promise.all([mk(r.parents[0]), mk(r.parents[1])]);
+    if (!A || !B) return null;
     const m = PALETTE[r.attrs[0]] || PALETTE[0], sc = PALETTE[r.attrs[1] >= 0 ? r.attrs[1] : r.attrs[0]] || PALETTE[0];
-    const res = PadFusion.compose({ W: 512, pal: m, pal2: sc, types: r.types, rng: E.makeRng('fusion' + r.seed), A: mk(ia, r.parents[0]), B: mk(ib, r.parents[1]) });
-    res.canvas.dataset.label = res.label;
+    const res = PadFusion.compose({ W: 512, pal: m, pal2: sc, types: r.types, rng: E.makeRng('fusion' + r.seed), A, B });
+    res.canvas.dataset.label = res.label; res.canvas.dataset.src = used.join('/');
     return res.canvas;
+  }
+  function runFusion(r) {
+    const token = ++state.fusionToken;
+    return buildFusion(r).then((c) => {
+      if (!c || token !== state.fusionToken || state.result !== r) return;
+      state.fusionCanvas = c;
+      const slot = $('.pd-art .fusion'); if (slot) { slot.innerHTML = ''; slot.appendChild(c); }
+      const kb = $('.pd-kind'); if (kb) { kb.textContent = '合成: ' + c.dataset.label; kb.hidden = false; }
+      const nt = $('.pd-artnote'); if (nt) { const [a, b] = c.dataset.src.split('/'); nt.textContent = '素材画像: A=' + a + ' / B=' + b + (a === '全身' && b === '全身' ? '' : '(全身画像を読み込むと精度が上がります)'); }
+      showMode(state.mode);
+    });
   }
 
   // ---------- 合成② AI創造 (画像生成API) ----------
@@ -503,6 +530,7 @@
       '<label class="opt"><input type="radio" name="stProv" value="openai"> OpenAI(自分のAPIキー / gpt-image-1)</label>' +
       '<div class="subset" data-for="openai"><input type="password" id="stOKey" class="search" placeholder="OpenAI APIキー (sk-...)" autocomplete="off">' +
       '<p class="note">※ クレジットが残っていないと生成できません。</p></div>' +
+      '<hr><label class="opt">全身画像のURL(任意) <input type="text" id="stArt" class="search" placeholder="例: https://example.com/{id5}.png"></label><p class="note">{id} {id5}(5桁)を図鑑Noに置換します。CORS許可がある画像のみ使えます。読み込めない場合は図鑑アイコンで合成します。</p><hr>' +
       '<label class="opt">1日の生成上限 <input type="number" id="stLimit" min="0" max="200" class="search num"> 枚(0=無制限)</label>' +
       '<p class="note" id="stUsage"></p>' +
       '<p class="note">APIキーはこのブラウザの中にだけ保存され、開発者のサーバーには送られません(サーバー自体がありません)。共用PCでは入力しないでください。</p>' +
@@ -518,6 +546,7 @@
     $('#stGKey', d).addEventListener('input', (e) => { settings.geminiKey = e.target.value.trim(); saveSettings(); });
     $('#stGModel', d).addEventListener('input', (e) => { settings.geminiModel = e.target.value.trim(); saveSettings(); });
     $('#stOKey', d).addEventListener('input', (e) => { settings.openaiKey = e.target.value.trim(); saveSettings(); });
+    $('#stArt', d).value = settings.artUrl || ''; $('#stArt', d).addEventListener('input', (e) => { settings.artUrl = e.target.value.trim(); saveSettings(); Object.keys(artCache).forEach((k) => delete artCache[k]); });
     $('#stLimit', d).addEventListener('input', (e) => { settings.dailyLimit = Math.max(0, parseInt(e.target.value, 10) || 0); saveSettings(); });
     const g = document.createElement('button');
     g.className = 'gear'; g.type = 'button'; g.setAttribute('aria-label', 'AI画像の設定'); g.textContent = '⚙';
@@ -598,6 +627,7 @@
       '<div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div>' +
       '<div class="pd-awcol">' + r.forms[r.forms.length - 1].awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
     h += '<div class="pd-modes" role="tablist"><button type="button" class="mtab" data-mode="fusion">① 図鑑フュージョン</button><button type="button" class="mtab" data-mode="ai">② AI創造(β)</button></div>';
+    h += '<div class="pd-artsrc"><div class="pd-artnote note">素材画像を読み込み中…</div><div class="pd-upl">' + [0, 1].map((i) => '<label class="btn btn-sub sm"><input type="file" accept="image/*" data-art="' + i + '" hidden>📁 ' + 'AB'[i] + 'の全身画像</label>').join('') + '<button type="button" class="btn btn-sub sm" data-act="artclear">解除</button></div></div>';
     h += '<div class="pd-aicta" hidden><p>AIがこの属性・タイプの<b>オリジナル</b>モンスターを描き下ろします。</p><button type="button" class="btn btn-pink" data-act="ai">🎨 AIで創造する</button><p class="note" style="margin:6px 0 0"></p></div>';
     h += '<div class="pd-badges"><span class="bdg gold">★' + r.rarity + '</span><span class="bdg">コスト ' + r.cost + '</span><span class="bdg pink pd-kind" hidden></span><span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' + (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '</div>';
     h += '<div class="lineage">' + esc(E.coreName(A.name)) + '(No.' + A.id + ') × ' + esc(E.coreName(B.name)) + '(No.' + B.id + ')　パターン ' + (r.variant + 1) + '</div>';
@@ -665,14 +695,7 @@
       renderStats();
       state.mode = settings.mode === 'ai' ? 'ai' : 'fusion';
       showMode(state.mode);
-      const token = ++state.fusionToken;
-      buildFusion(r).then((c) => {
-        if (!c || token !== state.fusionToken || state.result !== r) return;
-        state.fusionCanvas = c;
-        const slot = $('.pd-art .fusion'); if (slot) slot.appendChild(c);
-        const kb = $('.pd-kind'); if (kb) { kb.textContent = '合成: ' + c.dataset.label; kb.hidden = false; }
-        showMode(state.mode);
-      });
+      runFusion(r);
       if (state.mode === 'ai') startAi(r);
     };
     state.fusionToken = (state.fusionToken || 0);
@@ -689,6 +712,11 @@
       state.tab = +b.dataset.tab;
       stage.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', +x.dataset.tab === state.tab));
       stage.querySelectorAll('[data-form]').forEach((x) => { x.hidden = +x.dataset.form !== state.tab; });
+    }));
+    stage.querySelectorAll('[data-art]').forEach((inp) => inp.addEventListener('change', () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      const u = URL.createObjectURL(f);
+      loadImg(u, false).then((im) => { if (!im) { toast('画像を読み込めませんでした'); return; } userArt[r.parents[+inp.dataset.art].id] = im; toast('全身画像を設定しました'); runFusion(r); });
     }));
     stage.querySelectorAll('[data-seg] button').forEach((b) => b.addEventListener('click', () => {
       const k = b.parentNode.dataset.seg; state[k] = b.dataset.v;
@@ -723,7 +751,7 @@
     } else if (a === 'link') {
       const u = shareUrl(r);
       if (!u) toast('公開URLで開いたときに使えます'); else copy(u, 'リンクをコピーしました');
-    } else if (a === 'png') savePng(r);
+    } else if (a === 'artclear') { r.parents.forEach((p) => { delete userArt[p.id]; }); runFusion(r); } else if (a === 'png') savePng(r);
   }
   function copy(text, msg) {
     const done = () => toast(msg);

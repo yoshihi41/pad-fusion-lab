@@ -5,83 +5,90 @@
   const U = 420;          // 切り抜き後の作業サイズ
 
   // ---- 背景除去 (縁から色の連続する領域を塗りつぶして背景とみなす) ----
-  function segment(img, sx, sy) {
-    const c = document.createElement('canvas'); c.width = c.height = S;
+  // img: 画像 / sx,sy,sw,sh: 切り出し範囲。透過PNGならアルファをそのまま使い、そうでなければ背景を推定して除去する
+  function segment(img, sx, sy, sw, sh) {
+    sw = sw || 96; sh = sh || 96;
+    const sc0 = Math.min(1, 200 / Math.max(sw, sh)) * (Math.max(sw, sh) < 200 ? 100 / Math.max(sw, sh) : 1);
+    const w = Math.max(8, Math.round(sw * sc0)), h = Math.max(8, Math.round(sh * sc0));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(img, sx, sy, 96, 96, 0, 0, S, S);
-    const d = g.getImageData(0, 0, S, S).data;
-    const bg = new Uint8Array(S * S);          // 1 = 背景
-    const seedC = new Int16Array(S * S * 3);
-    const q = [];
-    const diff = (i, j) => Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
-    const push = (p, sp) => { bg[p] = 1; seedC[p * 3] = d[sp * 4]; seedC[p * 3 + 1] = d[sp * 4 + 1]; seedC[p * 3 + 2] = d[sp * 4 + 2]; q.push(p); };
-    for (let i = 0; i < S; i++) [i, (S - 1) * S + i, i * S, i * S + S - 1].forEach((p) => { if (!bg[p]) push(p, p); });
-    const T_STEP = 30, T_SEED = 120;
-    while (q.length) {
-      const p = q.pop(), x = p % S, y = (p / S) | 0;
-      for (let k = 0; k < 4; k++) {
-        const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
-        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
-        const n = ny * S + nx; if (bg[n]) continue;
-        const i = n * 4, j = p * 4;
-        const sd = Math.abs(d[i] - seedC[p * 3]) + Math.abs(d[i + 1] - seedC[p * 3 + 1]) + Math.abs(d[i + 2] - seedC[p * 3 + 2]);
-        if (diff(i, j) < T_STEP && sd < T_SEED) { bg[n] = 1; seedC[n * 3] = seedC[p * 3]; seedC[n * 3 + 1] = seedC[p * 3 + 1]; seedC[n * 3 + 2] = seedC[p * 3 + 2]; q.push(n); }
-      }
-    }
-    // 前景の最大連結成分だけ残す + 1px収縮(縁の背景色を減らす)
-    const fg = new Uint8Array(S * S); for (let i = 0; i < S * S; i++) fg[i] = bg[i] ? 0 : 1;
-    const lab = new Int32Array(S * S); const sizes = [0]; let L = 0;
-    for (let s0 = 0; s0 < S * S; s0++) {
-      if (!fg[s0] || lab[s0]) continue;
-      L++; let n = 0; const st = [s0]; lab[s0] = L;
-      while (st.length) {
-        const p = st.pop(); n++; const x = p % S, y = (p / S) | 0;
-        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => {
-          const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= S || ny >= S) return;
-          const m = ny * S + nx; if (fg[m] && !lab[m]) { lab[m] = L; st.push(m); }
-        });
-      }
-      sizes.push(n);
-    }
-    let big = 1; for (let i = 1; i <= L; i++) if (sizes[i] > sizes[big]) big = i;
-    let total = 0; const keep = new Uint8Array(S * S);
-    for (let i = 0; i < S * S; i++) if (lab[i] && sizes[lab[i]] >= Math.max(40, sizes[big] * 0.12)) { keep[i] = 1; total++; }
-    // 穴埋め: 外側から到達できない背景(キャラ内部の背景色に近い部分)は前景扱い
-    const frac = total / (S * S);
-    let alpha = new Float32Array(S * S);
-    let bfg = 0; for (let i = 0; i < S; i++) bfg += keep[i] + keep[(S - 1) * S + i] + keep[i * S] + keep[i * S + S - 1];
-    let ok = frac > 0.1 && frac < 0.9 && bfg / (4 * S) < 0.3;
-    if (ok) {
-      const er = new Uint8Array(S * S);
-      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-        const p = y * S + x; if (!keep[p]) continue;
-        er[p] = (x > 0 && !keep[p - 1]) || (x < S - 1 && !keep[p + 1]) || (y > 0 && !keep[p - S]) || (y < S - 1 && !keep[p + S]) ? 0 : 1;
-      }
-      for (let i = 0; i < S * S; i++) alpha[i] = er[i] || keep[i] ? (er[i] ? 1 : 0.6) : 0;
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h).data;
+    const N = w * h;
+    // 透過PNGか?(四隅がほぼ透明)
+    const cornerA = [0, w - 1, (h - 1) * w, N - 1].map((p) => d[p * 4 + 3]);
+    const hasAlpha = cornerA.every((a) => a < 20);
+    let alpha = new Float32Array(N), ok = true;
+    if (hasAlpha) {
+      for (let i = 0; i < N; i++) alpha[i] = d[i * 4 + 3] / 255;
     } else {
-      // 失敗時: 中央の楕円で切り抜く(ふんわり)
-      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-        const dx = (x - 50) / 44, dy = (y - 52) / 48, r = Math.sqrt(dx * dx + dy * dy);
-        alpha[y * S + x] = r < 0.8 ? 1 : r > 1 ? 0 : (1 - r) / 0.2;
+      const bg = new Uint8Array(N), seedC = new Int16Array(N * 3), q = [];
+      const diff = (i, j) => Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
+      const push = (p, sp) => { bg[p] = 1; seedC[p * 3] = d[sp * 4]; seedC[p * 3 + 1] = d[sp * 4 + 1]; seedC[p * 3 + 2] = d[sp * 4 + 2]; q.push(p); };
+      for (let x = 0; x < w; x++) { if (!bg[x]) push(x, x); const p = (h - 1) * w + x; if (!bg[p]) push(p, p); }
+      for (let y = 0; y < h; y++) { const p = y * w; if (!bg[p]) push(p, p); const p2 = p + w - 1; if (!bg[p2]) push(p2, p2); }
+      const T_STEP = 30, T_SEED = 120;
+      while (q.length) {
+        const p = q.pop(), x = p % w, y = (p / w) | 0;
+        for (let k = 0; k < 4; k++) {
+          const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const n = ny * w + nx; if (bg[n]) continue;
+          const i = n * 4, j = p * 4;
+          const sd = Math.abs(d[i] - seedC[p * 3]) + Math.abs(d[i + 1] - seedC[p * 3 + 1]) + Math.abs(d[i + 2] - seedC[p * 3 + 2]);
+          if (diff(i, j) < T_STEP && sd < T_SEED) { bg[n] = 1; seedC[n * 3] = seedC[p * 3]; seedC[n * 3 + 1] = seedC[p * 3 + 1]; seedC[n * 3 + 2] = seedC[p * 3 + 2]; q.push(n); }
+        }
+      }
+      const fg = new Uint8Array(N); for (let i = 0; i < N; i++) fg[i] = bg[i] ? 0 : 1;
+      const lab = new Int32Array(N); const sizes = [0]; let L = 0;
+      for (let s0 = 0; s0 < N; s0++) {
+        if (!fg[s0] || lab[s0]) continue;
+        L++; let n = 0; const st = [s0]; lab[s0] = L;
+        while (st.length) {
+          const p = st.pop(); n++; const x = p % w, y = (p / w) | 0;
+          [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => {
+            const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) return;
+            const m = ny * w + nx; if (fg[m] && !lab[m]) { lab[m] = L; st.push(m); }
+          });
+        }
+        sizes.push(n);
+      }
+      let big = 1; for (let i = 1; i <= L; i++) if (sizes[i] > sizes[big]) big = i;
+      let total = 0; const keep = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (lab[i] && sizes[lab[i]] >= Math.max(40, sizes[big] * 0.12)) { keep[i] = 1; total++; }
+      const frac = total / N;
+      let bfg = 0; for (let x = 0; x < w; x++) bfg += keep[x] + keep[(h - 1) * w + x]; for (let y = 0; y < h; y++) bfg += keep[y * w] + keep[y * w + w - 1];
+      ok = frac > 0.1 && frac < 0.9 && bfg / (2 * (w + h)) < 0.3;
+      if (ok) {
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const p = y * w + x; if (!keep[p]) continue;
+          const edge = (x > 0 && !keep[p - 1]) || (x < w - 1 && !keep[p + 1]) || (y > 0 && !keep[p - w]) || (y < h - 1 && !keep[p + w]);
+          alpha[p] = edge ? 0.6 : 1;
+        }
+      } else {
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const dx = (x - w / 2) / (w * 0.44), dy = (y - h * 0.52) / (h * 0.48), r = Math.sqrt(dx * dx + dy * dy);
+          alpha[y * w + x] = r < 0.8 ? 1 : r > 1 ? 0 : (1 - r) / 0.2;
+        }
       }
     }
-    // alpha を U サイズへ拡大して適用
-    const mk = document.createElement('canvas'); mk.width = mk.height = S;
-    const mg = mk.getContext('2d'); const md = mg.createImageData(S, S);
-    for (let i = 0; i < S * S; i++) { md.data[i * 4] = md.data[i * 4 + 1] = md.data[i * 4 + 2] = 255; md.data[i * 4 + 3] = Math.round(alpha[i] * 255); }
+    // アルファを付けた状態で U×U に収める(縦横比維持)
+    const mk2 = document.createElement('canvas'); mk2.width = w; mk2.height = h;
+    const mg = mk2.getContext('2d'); const md = mg.createImageData(w, h);
+    for (let i = 0; i < N; i++) { md.data[i * 4] = md.data[i * 4 + 1] = md.data[i * 4 + 2] = 255; md.data[i * 4 + 3] = Math.round(alpha[i] * 255); }
     mg.putImageData(md, 0, 0);
     const out = document.createElement('canvas'); out.width = out.height = U;
     const og = out.getContext('2d'); og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
-    og.drawImage(c, 0, 0, U, U);
+    const fit = U / Math.max(w, h), dw = w * fit, dh = h * fit, ox = (U - dw) / 2, oy = (U - dh) / 2;
+    og.drawImage(c, 0, 0, w, h, ox, oy, dw, dh);
     og.globalCompositeOperation = 'destination-in';
-    try { og.filter = 'blur(1.6px)'; } catch (e) { /* ignore */ }
-    og.drawImage(mk, 0, 0, U, U);
+    try { og.filter = 'blur(' + (hasAlpha ? 0.6 : 1.6) + 'px)'; } catch (e) { /* ignore */ }
+    og.drawImage(mk2, 0, 0, w, h, ox, oy, dw, dh);
     og.filter = 'none'; og.globalCompositeOperation = 'source-over';
-    // bbox
     const od = og.getImageData(0, 0, U, U).data; let x0 = U, y0 = U, x1 = 0, y1 = 0;
     for (let y = 0; y < U; y++) for (let x = 0; x < U; x++) if (od[(y * U + x) * 4 + 3] > 100) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = U - 1; y1 = U - 1; }
-    return { c: out, bx: x0, by: y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, ok };
+    return { c: out, bx: x0, by: y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, ok, full: sw > 150 || hasAlpha };
   }
 
   // ---- 描画ヘルパー ----
