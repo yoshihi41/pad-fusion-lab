@@ -1,5 +1,5 @@
 /*
- * パズドラ キャラ合成ラボ - 合成エンジン v2
+ * パズドラフュージョンラボ - 合成エンジン v2
  *
  * 「現在の環境」= 直近に実装された実在キャラ(env.js のテンプレート)のスキル・LS・覚醒・
  * 超覚醒・ステータス・進化構成。2体の親キャラの属性/タイプ/特性を反映しながら、
@@ -247,6 +247,14 @@
     const lv99 = {};
     ['hp', 'atk', 'rcv'].forEach((k) => { lv99[k] = Math.max(1, Math.round(baseStat(k) * (1 - amp[k] / 2 + amp[k] * pc(k)) * (0.985 + rng() * 0.03))); });
     const lb = T1.lb;
+    // 下限保証: 最大Lv(Lv120/Lv99)+297 でも HP12000 / 攻撃8000 / 回復1000 を下回らない
+    const FLOOR = { hp: [12000, 4200], atk: [8000, 2800], rcv: [1000, 420] };
+    ['hp', 'atk', 'rcv'].forEach((k, i) => {
+      const f = lb ? 1 + (lb + LIMIT120[i]) / 100 : 1;
+      const target = FLOOR[k][0] + FLOOR[k][1] * pc(k) * (0.6 + rng() * 0.8);
+      const cur = lv99[k] * f + PLUS[i];
+      if (cur < target) lv99[k] = Math.round(((target - PLUS[i]) / f));
+    });
     const lv110 = {}, lv120 = {};
     ['hp', 'atk', 'rcv'].forEach((k, i) => {
       lv110[k] = lb ? Math.round(lv99[k] * (1 + lb / 100)) : null;
@@ -331,7 +339,7 @@
       '属性: ' + r.attrs.filter((a) => a >= 0).map((a) => ATTR[a]).join('/') + '  タイプ: ' + r.types.map((t) => TYPE_NAME[t]).join('/'),
       '覚醒: ' + aw,
       (r.evolves ? '進化あり' : '非進化') + (r.evolving ? '・スキル進化' : ''),
-      '#パズドラ #パズドラ合成ラボ',
+      '#パズドラ #パズドラフュージョンラボ',
     ];
     const budget = 280 - 24;
     let text = lines.join('\n');

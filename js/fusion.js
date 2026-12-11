@@ -1,0 +1,235 @@
+/* 図鑑フュージョン: アイコン画像を切り抜いて、創造的に合成する (サーバー不要 / ブラウザ内処理) */
+(function (root) {
+  'use strict';
+  const S = 100;          // 図鑑アイコンの元サイズ
+  const U = 420;          // 切り抜き後の作業サイズ
+
+  // ---- 背景除去 (縁から色の連続する領域を塗りつぶして背景とみなす) ----
+  function segment(img, sx, sy) {
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, sx + 2, sy + 2, S - 4, S - 4, 0, 0, S, S);
+    const d = g.getImageData(0, 0, S, S).data;
+    const bg = new Uint8Array(S * S);          // 1 = 背景
+    const seedC = new Int16Array(S * S * 3);
+    const q = [];
+    const diff = (i, j) => Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
+    const push = (p, sp) => { bg[p] = 1; seedC[p * 3] = d[sp * 4]; seedC[p * 3 + 1] = d[sp * 4 + 1]; seedC[p * 3 + 2] = d[sp * 4 + 2]; q.push(p); };
+    for (let i = 0; i < S; i++) [i, (S - 1) * S + i, i * S, i * S + S - 1].forEach((p) => { if (!bg[p]) push(p, p); });
+    const T_STEP = 30, T_SEED = 120;
+    while (q.length) {
+      const p = q.pop(), x = p % S, y = (p / S) | 0;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+        const n = ny * S + nx; if (bg[n]) continue;
+        const i = n * 4, j = p * 4;
+        const sd = Math.abs(d[i] - seedC[p * 3]) + Math.abs(d[i + 1] - seedC[p * 3 + 1]) + Math.abs(d[i + 2] - seedC[p * 3 + 2]);
+        if (diff(i, j) < T_STEP && sd < T_SEED) { bg[n] = 1; seedC[n * 3] = seedC[p * 3]; seedC[n * 3 + 1] = seedC[p * 3 + 1]; seedC[n * 3 + 2] = seedC[p * 3 + 2]; q.push(n); }
+      }
+    }
+    // 前景の最大連結成分だけ残す + 1px収縮(縁の背景色を減らす)
+    const fg = new Uint8Array(S * S); for (let i = 0; i < S * S; i++) fg[i] = bg[i] ? 0 : 1;
+    const lab = new Int32Array(S * S); const sizes = [0]; let L = 0;
+    for (let s0 = 0; s0 < S * S; s0++) {
+      if (!fg[s0] || lab[s0]) continue;
+      L++; let n = 0; const st = [s0]; lab[s0] = L;
+      while (st.length) {
+        const p = st.pop(); n++; const x = p % S, y = (p / S) | 0;
+        [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => {
+          const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= S || ny >= S) return;
+          const m = ny * S + nx; if (fg[m] && !lab[m]) { lab[m] = L; st.push(m); }
+        });
+      }
+      sizes.push(n);
+    }
+    let big = 1; for (let i = 1; i <= L; i++) if (sizes[i] > sizes[big]) big = i;
+    let total = 0; const keep = new Uint8Array(S * S);
+    for (let i = 0; i < S * S; i++) if (lab[i] && sizes[lab[i]] >= Math.max(40, sizes[big] * 0.12)) { keep[i] = 1; total++; }
+    // 穴埋め: 外側から到達できない背景(キャラ内部の背景色に近い部分)は前景扱い
+    const frac = total / (S * S);
+    let alpha = new Float32Array(S * S);
+    let bfg = 0; for (let i = 0; i < S; i++) bfg += keep[i] + keep[(S - 1) * S + i] + keep[i * S] + keep[i * S + S - 1];
+    let ok = frac > 0.1 && frac < 0.9 && bfg / (4 * S) < 0.3;
+    if (ok) {
+      const er = new Uint8Array(S * S);
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const p = y * S + x; if (!keep[p]) continue;
+        er[p] = (x > 0 && !keep[p - 1]) || (x < S - 1 && !keep[p + 1]) || (y > 0 && !keep[p - S]) || (y < S - 1 && !keep[p + S]) ? 0 : 1;
+      }
+      for (let i = 0; i < S * S; i++) alpha[i] = er[i] || keep[i] ? (er[i] ? 1 : 0.6) : 0;
+    } else {
+      // 失敗時: 中央の楕円で切り抜く(ふんわり)
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const dx = (x - 50) / 44, dy = (y - 52) / 48, r = Math.sqrt(dx * dx + dy * dy);
+        alpha[y * S + x] = r < 0.8 ? 1 : r > 1 ? 0 : (1 - r) / 0.2;
+      }
+    }
+    // alpha を U サイズへ拡大して適用
+    const mk = document.createElement('canvas'); mk.width = mk.height = S;
+    const mg = mk.getContext('2d'); const md = mg.createImageData(S, S);
+    for (let i = 0; i < S * S; i++) { md.data[i * 4] = md.data[i * 4 + 1] = md.data[i * 4 + 2] = 255; md.data[i * 4 + 3] = Math.round(alpha[i] * 255); }
+    mg.putImageData(md, 0, 0);
+    const out = document.createElement('canvas'); out.width = out.height = U;
+    const og = out.getContext('2d'); og.imageSmoothingEnabled = true; og.imageSmoothingQuality = 'high';
+    og.drawImage(c, 0, 0, U, U);
+    og.globalCompositeOperation = 'destination-in';
+    try { og.filter = 'blur(1.6px)'; } catch (e) { /* ignore */ }
+    og.drawImage(mk, 0, 0, U, U);
+    og.filter = 'none'; og.globalCompositeOperation = 'source-over';
+    // bbox
+    const od = og.getImageData(0, 0, U, U).data; let x0 = U, y0 = U, x1 = 0, y1 = 0;
+    for (let y = 0; y < U; y++) for (let x = 0; x < U; x++) if (od[(y * U + x) * 4 + 3] > 100) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = U - 1; y1 = U - 1; }
+    return { c: out, bx: x0, by: y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, ok };
+  }
+
+  // ---- 描画ヘルパー ----
+  // cut を「長辺 = size」に正規化して中心(cx,cy)に、rot(rad)・反転つきで描く
+  function place(g, cut, cx, cy, size, rot, flip, byHeight) {
+    const sc = size / (byHeight ? cut.bh : Math.max(cut.bw, cut.bh));
+    const w = cut.bw * sc, h = cut.bh * sc;
+    g.save(); g.translate(cx, cy); g.rotate(rot || 0); if (flip) g.scale(-1, 1);
+    g.drawImage(cut.c, cut.bx, cut.by, cut.bw, cut.bh, -w / 2, -h / 2, w, h);
+    g.restore();
+    return { w, h };
+  }
+  function silhouette(srcCanvas, color, blur) {
+    const c = document.createElement('canvas'); c.width = srcCanvas.width; c.height = srcCanvas.height;
+    const g = c.getContext('2d');
+    g.drawImage(srcCanvas, 0, 0);
+    g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+    const o = document.createElement('canvas'); o.width = c.width; o.height = c.height;
+    const og = o.getContext('2d');
+    try { og.filter = 'blur(' + blur + 'px)'; } catch (e) { /* ignore */ }
+    og.drawImage(c, 0, 0); og.filter = 'none';
+    return o;
+  }
+
+  const KW = {
+    gun: /銃|砲|ガン|ライフル|キャノン|ピストル|マスケット/,
+    blade: /剣|刀|刃|ソード|ブレード|斬|太刀|サーベル|ナイフ|カタナ|大剣/,
+    spear: /槍|ランス|スピア|ハルバード|矛/,
+    bow: /弓|ボウ|アロー/,
+    staff: /杖|ロッド|スタッフ|ワンド|錫杖/,
+    hammer: /槌|ハンマー|斧|アックス|鎚/,
+    head: /仮面|マスク|兜|冠|ヘルム|ティアラ|帽|ハット|王冠|クラウン|角|ヘッド|リボン|イヤリング|ピアス|ゴーグル|メガネ/,
+    body: /鎧|アーマー|盾|シールド|甲冑|ローブ|マント|翼|ブローチ|ペンダント|ネックレス|首飾り|紋章|エンブレム|メダル|リング|指輪/,
+  };
+  const wClass = (name) => { for (const k of ['gun', 'blade', 'spear', 'bow', 'staff', 'hammer']) if (KW[k].test(name)) return k; return 'other'; };
+  const DUAL_NAME = { blade: '双剣', gun: '二丁拳銃', spear: '双槍', bow: '双弓', staff: '双杖', hammer: '双斧', other: '双武装' };
+  function classify(A, B) {
+    // A, B: { name, weapon }
+    const gear = (x) => (KW.head.test(x.name) ? 'head' : KW.body.test(x.name) ? 'body' : null);
+    if (A.weapon && B.weapon) {
+      const a = wClass(A.name), b = wClass(B.name);
+      const label = a === b ? DUAL_NAME[a] : (a === 'gun' && b === 'blade') || (a === 'blade' && b === 'gun') ? '銃剣' : '双武装';
+      return { kind: 'dual', label, base: A, item: B };
+    }
+    if (A.weapon || B.weapon) {
+      const w = A.weapon ? A : B, ch = A.weapon ? B : A;
+      const gw = gear(w);
+      if (gw) return { kind: 'wear', slot: gw, label: gw === 'head' ? '頭装備' : '防具装備', base: ch, item: w };
+      return { kind: 'hold', label: '武器装備', base: ch, item: w };
+    }
+    const gb = gear(B), ga = gear(A);
+    if (gb) return { kind: 'wear', slot: gb, label: gb === 'head' ? '頭装備' : '防具装備', base: A, item: B };
+    if (ga) return { kind: 'wear', slot: ga, label: ga === 'head' ? '頭装備' : '防具装備', base: B, item: A };
+    return { kind: 'chimera', label: '融合キメラ', base: A, item: B };
+  }
+
+  function backdrop(g, W, pal) {
+    const bg = g.createRadialGradient(W / 2, W * 0.55, 20, W / 2, W * 0.55, W * 0.8);
+    bg.addColorStop(0, pal[1]); bg.addColorStop(0.35, pal[2]); bg.addColorStop(1, '#0a0705');
+    g.fillStyle = bg; g.fillRect(0, 0, W, W);
+    g.globalAlpha = 0.18; g.fillStyle = pal[0];
+    for (let i = 0; i < 9; i++) { g.save(); g.translate(W / 2, W * 0.62); g.rotate(i * Math.PI / 4.5); g.beginPath(); g.moveTo(-10, 0); g.lineTo(10, 0); g.lineTo(34, -W); g.lineTo(-34, -W); g.fill(); g.restore(); }
+    g.globalAlpha = 1;
+    // 足元の魔法陣(PADの詳細画面の台座風)
+    const cy = W * 0.86;
+    [[0.42, 0.11, 'rgba(255,224,130,.9)', 5], [0.34, 0.085, 'rgba(255,224,130,.55)', 3]].forEach(([rx, ry, col, lw]) => {
+      g.beginPath(); g.ellipse(W / 2, cy, W * rx, W * ry, 0, 0, 7); g.strokeStyle = col; g.lineWidth = lw; g.stroke();
+    });
+    const fl = g.createRadialGradient(W / 2, cy, 5, W / 2, cy, W * 0.42);
+    fl.addColorStop(0, 'rgba(255,240,180,.55)'); fl.addColorStop(1, 'rgba(255,240,180,0)');
+    g.save(); g.translate(0, cy); g.scale(1, 0.26); g.translate(0, -cy); g.fillStyle = fl; g.beginPath(); g.arc(W / 2, cy, W * 0.42, 0, 7); g.fill(); g.restore();
+  }
+
+  /**
+   * opts: { W, pal: [light,main,dark], pal2, rng, A:{cut,name,weapon}, B:{...} }
+   * returns { canvas, kind, label }
+   */
+  function compose(opts) {
+    const W = opts.W || 512, rng = opts.rng, pal = opts.pal, pal2 = opts.pal2 || pal;
+    const info = classify(opts.A, opts.B);
+    const baseC = info.base.cut, itemC = info.item.cut;
+    const out = document.createElement('canvas'); out.width = out.height = W;
+    const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+    backdrop(g, W, pal);
+    const layer = document.createElement('canvas'); layer.width = layer.height = W;
+    const lg = layer.getContext('2d'); lg.imageSmoothingQuality = 'high';
+    const H = W * 0.78, cy0 = W * 0.52;
+    if (info.kind === 'chimera') {
+      const style = ['head', 'split', 'diag'][Math.floor(rng() * 3)];
+      const flip = rng() < 0.5;
+      place(lg, baseC, W / 2, cy0, H, 0, false, true);
+      const top = document.createElement('canvas'); top.width = top.height = W;
+      const tg = top.getContext('2d'); tg.imageSmoothingQuality = 'high';
+      place(tg, itemC, W / 2, cy0, H, 0, flip, true);
+      let gr;
+      if (style === 'head') gr = tg.createLinearGradient(0, cy0 - H / 2, 0, cy0 + H / 2);
+      else if (style === 'split') gr = tg.createLinearGradient(W * 0.2, 0, W * 0.8, 0);
+      else gr = tg.createLinearGradient(W * 0.25, cy0 - H / 2, W * 0.75, cy0 + H / 2);
+      const k = style === 'head' ? 0.46 : 0.5;
+      gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(Math.max(0, k - 0.06), 'rgba(0,0,0,1)'); gr.addColorStop(Math.min(1, k + 0.06), 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      tg.globalCompositeOperation = 'destination-in'; tg.fillStyle = gr; tg.fillRect(0, 0, W, W);
+      // 土台側の該当部分を消してから重ねる(二重写りを防ぐ)
+      const hole = document.createElement('canvas'); hole.width = hole.height = W; const hg = hole.getContext('2d');
+      hg.drawImage(top, 0, 0); hg.globalCompositeOperation = 'source-in'; hg.fillStyle = '#000'; hg.fillRect(0, 0, W, W);
+      lg.globalAlpha = 0.35; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(hole, 0, 0); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
+      lg.drawImage(top, 0, 0);
+      // 属性色で馴染ませる
+      lg.globalCompositeOperation = 'source-atop';
+      const cg = lg.createLinearGradient(0, 0, W, W); cg.addColorStop(0, pal[1]); cg.addColorStop(1, pal2[1]);
+      lg.globalAlpha = 0.18; lg.fillStyle = cg; lg.fillRect(0, 0, W, W); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
+    } else if (info.kind === 'hold') {
+      const left = rng() < 0.5;
+      const sg = left ? -1 : 1;
+      place(lg, baseC, W / 2 - sg * W * 0.07, cy0 + 8, H * 0.96, 0, false, true);
+      // 武器を手元あたりに斜めに構えさせる(影つき)
+      const wc = document.createElement('canvas'); wc.width = wc.height = W; const wg = wc.getContext('2d'); wg.imageSmoothingQuality = 'high';
+      place(wg, itemC, W / 2 + sg * W * 0.24, cy0 + H * 0.2, H * 0.56, sg * 0.5, left, false);
+      lg.save(); lg.shadowColor = 'rgba(0,0,0,.6)'; lg.shadowBlur = 14; lg.shadowOffsetX = -sg * 5; lg.shadowOffsetY = 6; lg.drawImage(wc, 0, 0); lg.restore();
+    } else if (info.kind === 'wear') {
+      place(lg, baseC, W / 2, cy0, H, 0, false, true);
+      const wc = document.createElement('canvas'); wc.width = wc.height = W; const wg = wc.getContext('2d'); wg.imageSmoothingQuality = 'high';
+      const bw = baseC.bw * (H / baseC.bh);
+      if (info.slot === 'head') place(wg, itemC, W / 2, cy0 - H / 2 + H * 0.17, Math.min(bw * 0.7, H * 0.36), 0, false, false);
+      else place(wg, itemC, W / 2 - bw * 0.12, cy0 + H * 0.1, H * 0.5, -0.12, false, false);
+      lg.save(); lg.shadowColor = 'rgba(0,0,0,.55)'; lg.shadowBlur = 10; lg.shadowOffsetY = 4; lg.drawImage(wc, 0, 0); lg.restore();
+    } else { // dual: 交差させて双剣のように
+      const ang = 0.62;
+      const wc = document.createElement('canvas'); wc.width = wc.height = W; const wg = wc.getContext('2d'); wg.imageSmoothingQuality = 'high';
+      place(wg, baseC, W / 2 - W * 0.05, cy0, H * 0.98, -ang * 0.55, false, false);
+      const wd = document.createElement('canvas'); wd.width = wd.height = W; const dg = wd.getContext('2d'); dg.imageSmoothingQuality = 'high';
+      place(dg, itemC, W / 2 + W * 0.05, cy0, H * 0.98, ang * 0.55, true, false);
+      lg.save(); lg.shadowColor = 'rgba(0,0,0,.55)'; lg.shadowBlur = 12; lg.shadowOffsetY = 5; lg.drawImage(wc, 0, 0); lg.drawImage(wd, 0, 0); lg.restore();
+    }
+    // 輪郭の発光(属性色) + 足元の影
+    const glow = silhouette(layer, pal[0], 10);
+    g.save(); g.globalAlpha = 0.85; g.globalCompositeOperation = 'lighter'; g.drawImage(glow, 0, 0); g.restore();
+    const sh = g.createRadialGradient(W / 2, W * 0.86, 5, W / 2, W * 0.86, W * 0.3);
+    sh.addColorStop(0, 'rgba(0,0,0,.55)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save(); g.translate(0, W * 0.86); g.scale(1, 0.22); g.translate(0, -W * 0.86); g.fillStyle = sh; g.beginPath(); g.arc(W / 2, W * 0.86, W * 0.3, 0, 7); g.fill(); g.restore();
+    g.drawImage(layer, 0, 0);
+    // キラキラ
+    for (let i = 0; i < 14; i++) {
+      const x = 16 + rng() * (W - 32), y = 16 + rng() * (W * 0.8), z = 1.5 + rng() * 4;
+      g.fillStyle = 'rgba(255,255,255,' + (0.35 + rng() * 0.5).toFixed(2) + ')';
+      g.beginPath(); g.moveTo(x, y - z * 2); g.lineTo(x + z * .6, y - z * .6); g.lineTo(x + z * 2, y); g.lineTo(x + z * .6, y + z * .6); g.lineTo(x, y + z * 2); g.lineTo(x - z * .6, y + z * .6); g.lineTo(x - z * 2, y); g.lineTo(x - z * .6, y - z * .6); g.fill();
+    }
+    return { canvas: out, kind: info.kind, label: info.label };
+  }
+
+  root.PadFusion = { segment, compose, classify };
+})(typeof window !== 'undefined' ? window : globalThis);

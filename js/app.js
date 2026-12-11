@@ -1,4 +1,4 @@
-/* パズドラ キャラ合成ラボ - UI */
+/* パズドラフュージョンラボ - UI */
 (function () {
   'use strict';
   const E = window.PadEngine;
@@ -366,42 +366,11 @@
   async function buildFusion(r) {
     const [ia, ib] = await Promise.all([cardIcon(r.parents[0].id), cardIcon(r.parents[1].id)]);
     if (!ia || !ib) return null;
-    const W = 512;
-    const c = document.createElement('canvas'); c.width = c.height = W;
-    const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    const rng = E.makeRng('fusion' + r.seed);
-    const style = ['v', 'h', 'd'][Math.floor(rng() * 3)], flip = rng() < 0.5;
-    const m = PALETTE[r.attrs[0]] || PALETTE[0], s = PALETTE[r.attrs[1] >= 0 ? r.attrs[1] : r.attrs[0]] || PALETTE[0];
-    const bg = g.createRadialGradient(W / 2, W / 2, 30, W / 2, W / 2, W * 0.78);
-    bg.addColorStop(0, m[0]); bg.addColorStop(0.55, m[1]); bg.addColorStop(1, s[2]);
-    g.fillStyle = bg; g.fillRect(0, 0, W, W);
-    const draw = (ctx, ic) => ctx.drawImage(ic.img, ic.sx + 3, ic.sy + 3, 94, 94, 14, 14, W - 28, W - 28);
-    draw(g, ia);
-    const o = document.createElement('canvas'); o.width = o.height = W;
-    const og = o.getContext('2d'); og.imageSmoothingQuality = 'high';
-    draw(og, ib);
-    let grad;
-    if (style === 'v') grad = og.createLinearGradient(flip ? W : 0, 0, flip ? 0 : W, 0);
-    else if (style === 'h') grad = og.createLinearGradient(0, flip ? W : 0, 0, flip ? 0 : W);
-    else grad = og.createLinearGradient(flip ? W : 0, 0, flip ? 0 : W, W);
-    grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(0.36, 'rgba(0,0,0,0)'); grad.addColorStop(0.64, 'rgba(0,0,0,1)'); grad.addColorStop(1, 'rgba(0,0,0,1)');
-    og.globalCompositeOperation = 'destination-in'; og.fillStyle = grad; og.fillRect(0, 0, W, W);
-    g.drawImage(o, 0, 0);
-    // 属性色のグラデーションで馴染ませる
-    g.globalCompositeOperation = 'soft-light';
-    const cg = g.createLinearGradient(0, 0, W, W); cg.addColorStop(0, m[1]); cg.addColorStop(1, s[1]);
-    g.globalAlpha = 0.55; g.fillStyle = cg; g.fillRect(0, 0, W, W);
-    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
-    // 外周ビネットと輝き
-    const vg = g.createRadialGradient(W / 2, W / 2, W * 0.4, W / 2, W / 2, W * 0.75);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,20,.45)'); g.fillStyle = vg; g.fillRect(0, 0, W, W);
-    for (let i = 0; i < 12; i++) {
-      const x = 20 + rng() * (W - 40), y = 20 + rng() * (W - 40), z = 2 + rng() * 5;
-      g.fillStyle = 'rgba(255,255,255,' + (0.4 + rng() * 0.5).toFixed(2) + ')';
-      g.beginPath(); g.moveTo(x, y - z * 2); g.lineTo(x + z * 0.6, y - z * 0.6); g.lineTo(x + z * 2, y); g.lineTo(x + z * 0.6, y + z * 0.6);
-      g.lineTo(x, y + z * 2); g.lineTo(x - z * 0.6, y + z * 0.6); g.lineTo(x - z * 2, y); g.lineTo(x - z * 0.6, y - z * 0.6); g.fill();
-    }
-    return c;
+    const mk = (ic, p) => ({ cut: PadFusion.segment(ic.img, ic.sx, ic.sy), name: p.name + ' ' + (byId.get(p.id)[2] || ''), weapon: !!(byId.get(p.id)[15] & 8) });
+    const m = PALETTE[r.attrs[0]] || PALETTE[0], sc = PALETTE[r.attrs[1] >= 0 ? r.attrs[1] : r.attrs[0]] || PALETTE[0];
+    const res = PadFusion.compose({ W: 512, pal: m, pal2: sc, rng: E.makeRng('fusion' + r.seed), A: mk(ia, r.parents[0]), B: mk(ib, r.parents[1]) });
+    res.canvas.dataset.label = res.label;
+    return res.canvas;
   }
 
   // ---------- 合成② AI創造 (画像生成API) ----------
@@ -562,12 +531,6 @@
     const turn = s.cdMax ? 'ターン ' + (s.cdMax === s.cdMin ? s.cdMax : s.cdMax + ' → ' + s.cdMin) : '';
     return '<div class="pd-box"><div class="pd-boxhead">' + (evoTag ? '<span class="stage-tag">' + esc(evoTag) + '</span>' : '') + '<span class="nm">' + esc(s.name) + '</span>' + (turn ? '<span class="cd">' + turn + '</span>' : '') + '</div><p>' + skillHtml(s.desc) + '</p></div>';
   }
-  function latentHtml(plan) {
-    let used = 0, h = '';
-    plan.forEach((p) => { h += latIcon(p.id, p.w); used += p.w; });
-    for (let i = used; i < 8; i++) h += '<span class="lt empty"></span>';
-    return '<div class="pd-latent">' + h + '</div><div class="note" style="margin:4px 0 0">推奨潜在の一例(8枠 / キラーは2枠)</div>';
-  }
   function formBody(f, r, isFinal) {
     let h = '<div class="pd-sec"><div class="pd-lab">スキル' + (isFinal && r.evolving ? '(進化スキル)' : '') + '</div>';
     if (f.evolving) h += '<div class="pd-stack">' + f.evolving.map((s, i) => skillPanel('', s, '進化' + (i + 1))).join('') + '</div>';
@@ -576,20 +539,42 @@
     h += '</div>';
     h += '<div class="pd-sec"><div class="pd-lab ls">リーダースキル</div>' + (f.leader && f.leader.desc ? '<div class="pd-box"><div class="pd-boxhead"><span class="nm">' + esc(f.leader.name) + '</span></div><p>' + skillHtml(f.leader.desc) + '</p></div>' : '<div class="note" style="margin:0">なし</div>') + '</div>';
     h += '<div class="pd-sec"><div class="pd-lab awk-lab">覚醒スキル<span class="cnt-badge">' + f.awakenings.length + '</span></div><div class="pd-awks">' + f.awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
-    if (f.superAwakenings.length) h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒<small>(1つ選択)</small></div><div class="pd-awks sa">' + f.superAwakenings.map((id) => awIcon(id, 'sa')).join('') + '</div></div>';
-    else h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒</div><div class="note" style="margin:0">この形態では解放されません</div></div>';
+    if (f.superAwakenings.length) h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒 / シンクロ覚醒<small>(1つ選択)</small></div><div class="pd-awks sa" role="radiogroup">' +
+      f.superAwakenings.map((id, i) => '<button type="button" class="sa-pick' + (isFinal && i === state.sa ? ' on' : '') + '" data-sa="' + i + '" title="' + esc((AWK[id] || [''])[0]) + '">' + awIcon(id, 'sa') + '</button>').join('') +
+      '<button type="button" class="sa-none' + (isFinal && state.sa < 0 ? ' on' : '') + '" data-sa="-1">なし</button></div>' +
+      '<div class="note" style="margin:4px 0 0">' + (isFinal ? esc(state.sa >= 0 ? (AWK[f.superAwakenings[state.sa]] || [''])[0] : '未選択') : '') + '</div></div>';
+    else h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒 / シンクロ覚醒</div><div class="note" style="margin:0">この形態では解放されません</div></div>';
     return h;
   }
-  function statTable(r) {
+  const PLUS_TBL = { 0: [0, 0, 0], 297: [990, 495, 297], 891: [2970, 1485, 891] };
+  // 覚醒の強化効果(目安): HP強化/攻撃強化/回復強化/全パラメータ強化
+  const AWB = { 1: [500, 0, 0], 2: [0, 100, 0], 3: [0, 0, 200], 127: [300, 60, 120], 142: [600, 120, 240] };
+  function calcStats(r) {
+    const s = r.stats, f = r.forms[r.forms.length - 1];
+    const base = state.lv === '120' && s.lv120 ? s.lv120 : state.lv === '110' && s.lv110 ? s.lv110 : s.lv99;
+    const pl = PLUS_TBL[state.pl] || PLUS_TBL[0], b = [0, 0, 0];
+    if (state.bonus) {
+      const ids = f.awakenings.slice(); if (state.sa >= 0 && f.superAwakenings[state.sa] != null) ids.push(f.superAwakenings[state.sa]);
+      ids.forEach((id) => { const v = AWB[id]; if (v) { b[0] += v[0]; b[1] += v[1]; b[2] += v[2]; } });
+    }
+    return { hp: base.hp + pl[0] + b[0], atk: base.atk + pl[1] + b[1], rcv: base.rcv + pl[2] + b[2], bonus: b };
+  }
+  const seg = (name, items, cur) => '<div class="seg" data-seg="' + name + '">' + items.map(([v, l, dis]) => '<button type="button" data-v="' + v + '"' + (dis ? ' disabled' : '') + (String(v) === String(cur) ? ' class="on"' : '') + '>' + l + '</button>').join('') + '</div>';
+  function statBox(r) {
     const s = r.stats;
-    const cols = [['Lv99', s.lv99]];
-    if (s.lv110) cols.push(['Lv110', s.lv110]);
-    if (s.lv120) cols.push(['Lv120', s.lv120]);
-    let h = '<table class="pd-stats"><thead><tr><th></th>' + cols.map((c) => '<th>' + c[0] + '</th>').join('') + '</tr></thead><tbody>';
-    [['hp', 'HP'], ['atk', '攻撃'], ['rcv', '回復']].forEach(([k, l]) => {
-      h += '<tr class="' + k + '"><th>' + l + '</th>' + cols.map((c) => '<td>' + fmt(c[1][k]) + '<small>+99込 ' + fmt(c[1][k] + s.plus[k]) + '</small></td>').join('') + '</tr>';
-    });
-    return h + '</tbody></table>';
+    return '<div class="pd-stbox"><div class="pd-st-ctrl">' +
+      seg('lv', [['99', 'Lv99'], ['110', 'Lv110', !s.lv110], ['120', 'Lv120', !s.lv120]], state.lv) +
+      seg('pl', [['0', '+0'], ['297', '+297'], ['891', '+891']], state.pl) +
+      '<label class="chk"><input type="checkbox" data-bonus' + (state.bonus ? ' checked' : '') + '><span>覚醒・超覚醒/シンクロの強化を反映</span></label></div>' +
+      '<div class="pd-st-vals" id="stVals"></div></div>';
+  }
+  function renderStats() {
+    const r = state.result, el = $('#stVals'); if (!r || !el) return;
+    const v = calcStats(r), s = r.stats;
+    const lvName = state.lv === '120' && s.lv120 ? 'Lv.120' : state.lv === '110' && s.lv110 ? 'Lv.110' : 'Lv.99';
+    const b = v.bonus;
+    el.innerHTML = [['HP', 'hp', 0], ['攻撃', 'atk', 1], ['回復', 'rcv', 2]].map(([l, k, i]) => '<div class="st ' + k + '"><span class="l">' + l + '</span><b>' + fmt(v[k]) + '</b>' + (b[i] ? '<em>(覚醒+' + fmt(b[i]) + ')</em>' : '') + '</div>').join('') +
+      '<div class="st lvl"><span class="lvtag">' + lvName + '</span><span class="costtag">コスト ' + r.cost + '</span></div>';
   }
 
   function resultHtml(r) {
@@ -604,12 +589,11 @@
       '<div class="pd-attrs">' + attrs.map((a) => orb(a)).join('') + '</div><div class="pd-types">' + r.types.map(typeIcon).join('') + '</div>' +
       '<div class="pd-stars">' + '★'.repeat(Math.min(r.rarity, 10)) + '</div>' +
       '<div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div>';
-    h += '<div class="pd-modes" role="tablist"><button type="button" class="mtab" data-mode="fusion">① 図鑑フュージョン</button><button type="button" class="mtab" data-mode="ai">② AI創造</button></div>';
+    h += '<div class="pd-modes" role="tablist"><button type="button" class="mtab" data-mode="fusion">① 図鑑フュージョン</button><button type="button" class="mtab" data-mode="ai">② AI創造(β)</button></div>';
     h += '<div class="pd-aicta" hidden><p>AIがこの属性・タイプの<b>オリジナル</b>モンスターを描き下ろします。</p><button type="button" class="btn btn-pink" data-act="ai">🎨 AIで創造する</button><p class="note" style="margin:6px 0 0"></p></div>';
-    h += '<div class="pd-badges"><span class="bdg gold">★' + r.rarity + '</span><span class="bdg">コスト ' + r.cost + '</span><span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' + (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '</div>';
+    h += '<div class="pd-badges"><span class="bdg gold">★' + r.rarity + '</span><span class="bdg">コスト ' + r.cost + '</span><span class="bdg pink pd-kind" hidden></span><span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' + (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '</div>';
     h += '<div class="lineage">' + esc(E.coreName(A.name)) + '(No.' + A.id + ') × ' + esc(E.coreName(B.name)) + '(No.' + B.id + ')　パターン ' + (r.variant + 1) + '</div>';
-    h += statTable(r);
-    h += '<div class="pd-sec"><div class="pd-lab lat-lab">潜在覚醒</div>' + latentHtml(r.latentPlan) + '</div>';
+    h += statBox(r);
     h += '</div><div class="pd-right">';
     if (r.forms.length > 1) h += '<div class="tabs" role="tablist">' + r.forms.map((f, i) => '<button type="button" role="tab" class="tab' + (i === state.tab ? ' on' : '') + '" data-tab="' + i + '">' + esc(f.label) + '</button>').join('') + '</div>';
     r.forms.forEach((f, i) => { h += '<div class="formbody" data-form="' + i + '"' + (r.forms.length > 1 && i !== state.tab ? ' hidden' : '') + '>' + formBody(f, r, i === r.forms.length - 1) + '</div>'; });
@@ -661,6 +645,8 @@
 
   function show(r, animate) {
     state.result = r; state.tab = r.forms.length - 1;
+    state.lv = r.stats.lv120 ? '120' : '99'; state.pl = '297'; state.bonus = false;
+    state.sa = r.forms[r.forms.length - 1].superAwakenings.length ? 0 : -1;
     state.aiLoaded = false; state.aiCors = false; state.fusionCanvas = null; aiToken++;
     const stage = $('#stage');
     stage.hidden = false;
@@ -668,6 +654,7 @@
       stage.innerHTML = resultHtml(r);
       hydrateIcons(stage);
       bindResult(r);
+      renderStats();
       state.mode = settings.mode === 'ai' ? 'ai' : 'fusion';
       showMode(state.mode);
       const token = ++state.fusionToken;
@@ -675,6 +662,7 @@
         if (!c || token !== state.fusionToken || state.result !== r) return;
         state.fusionCanvas = c;
         const slot = $('.pd-art .fusion'); if (slot) slot.appendChild(c);
+        const kb = $('.pd-kind'); if (kb) { kb.textContent = '合成: ' + c.dataset.label; kb.hidden = false; }
         showMode(state.mode);
       });
       if (state.mode === 'ai') startAi(r);
@@ -693,6 +681,15 @@
       state.tab = +b.dataset.tab;
       stage.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', +x.dataset.tab === state.tab));
       stage.querySelectorAll('[data-form]').forEach((x) => { x.hidden = +x.dataset.form !== state.tab; });
+    }));
+    stage.querySelectorAll('[data-seg] button').forEach((b) => b.addEventListener('click', () => {
+      const k = b.parentNode.dataset.seg; state[k] = b.dataset.v;
+      b.parentNode.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); renderStats();
+    }));
+    const bo = $('[data-bonus]', stage); if (bo) bo.addEventListener('change', () => { state.bonus = bo.checked; renderStats(); });
+    stage.querySelectorAll('[data-sa]').forEach((b) => b.addEventListener('click', () => {
+      state.sa = +b.dataset.sa;
+      stage.querySelectorAll('[data-sa]').forEach((x) => x.classList.toggle('on', x === b)); renderStats();
     }));
     stage.querySelectorAll('.mtab').forEach((b) => b.addEventListener('click', () => { settings.mode = b.dataset.mode; saveSettings(); showMode(b.dataset.mode); if (b.dataset.mode === 'ai' && !state.aiLoaded && !state.aiTried) { state.aiTried = true; startAi(r); } }));
   }
@@ -783,12 +780,12 @@
     let y = AY + AS + 34;
     g.fillStyle = '#a9bbf2'; g.font = F('700', 19);
     g.fillText(r.types.map((t) => TYPE_NAME[t]).join(' / ') + '  ・  ' + (r.evolves ? '進化あり' : '非進化') + (r.evolving ? '・スキル進化' : '') + '  ・  コスト' + r.cost, AX, y); y += 12;
-    const lvs = [['Lv99', r.stats.lv99]]; if (r.stats.lv110) lvs.push(['Lv110', r.stats.lv110]); if (r.stats.lv120) lvs.push(['Lv120', r.stats.lv120]);
-    const best = lvs[lvs.length - 1];
-    [['HP', 'hp', '#8dff9e'], ['攻撃', 'atk', '#ff9a8d'], ['回復', 'rcv', '#ff9ad2']].forEach(([l, k, col]) => {
-      y += 34; g.fillStyle = col; g.font = F('900', 24); g.fillText(l, AX, y);
-      g.fillStyle = '#fff'; g.fillText(fmt(r.stats.lv99[k]), AX + 90, y);
-      if (best[0] !== 'Lv99') { g.fillStyle = '#a9bbf2'; g.font = F('700', 18); g.fillText(best[0] + ' ' + fmt(best[1][k]), AX + 250, y); }
+    const sv = calcStats(r);
+    g.fillStyle = '#ffd54a'; g.font = F('700', 17);
+    g.fillText('Lv' + state.lv + ' / +' + state.pl + (state.bonus ? ' / 覚醒強化込み' : ''), AX, y + 24); y += 8;
+    [['HP', 'hp', '#ffffff'], ['攻撃', 'atk', '#ffb4a8'], ['回復', 'rcv', '#ffb4e0']].forEach(([l, k, col]) => {
+      y += 38; g.fillStyle = '#ffd54a'; g.font = F('900', 24); g.fillText(l, AX, y);
+      g.fillStyle = col; g.fillText(fmt(sv[k]), AX + 100, y);
     });
     // 右側
     const X = 560, RW = W - X - 44;
@@ -807,18 +804,6 @@
       af.superAwakenings.forEach((id, i) => drawAw(id, X + 70 + i * (sc + 6), 244 - 14 + 14, true));
     }
     g.imageSmoothingEnabled = true;
-    // 潜在
-    const ly = 318;
-    g.fillStyle = '#ffd54a'; g.font = F('900', 18); g.fillText('潜在覚醒', X, ly);
-    let lx = X + 100; let used = 0;
-    r.latentPlan.forEach((p) => {
-      const w = p.w * 40 + (p.w - 1) * 6;
-      const lg = g.createLinearGradient(0, ly - 24, 0, ly + 14); lg.addColorStop(0, '#4499EE'); lg.addColorStop(1, '#2277EE');
-      g.fillStyle = lg; rr(g, lx, ly - 24, w, 40, 6); g.fill(); g.strokeStyle = '#CCEEFF'; g.lineWidth = 2; g.stroke();
-      if (latSp && latSp.img) g.drawImage(latSp.img, 0, p.id * 32, 32, 32, lx + (w - 32) / 2, ly - 20, 32, 32);
-      lx += w + 6; used += p.w;
-    });
-    for (let i = used; i < 8; i++) { g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 2; g.setLineDash([4, 3]); rr(g, lx, ly - 24, 40, 40, 6); g.stroke(); g.setLineDash([]); lx += 46; }
     // スキル / LS
     const panel = (title, col, text, y0, h) => {
       g.fillStyle = 'rgba(0,0,0,.35)'; rr(g, X, y0, RW, h, 12); g.fill(); g.strokeStyle = col; g.lineWidth = 3; g.stroke();
@@ -829,7 +814,7 @@
     const cdTxt = act1.cdMax ? '  (' + (act1.cdMax === act1.cdMin ? act1.cdMax : act1.cdMax + '→' + act1.cdMin) + 'ターン)' : '';
     panel('スキル  ' + act1.name + cdTxt, '#ffb13a', plain(act1.desc), 350, 250);
     panel('リーダースキル  ' + af.leader.name, '#7fd0ff', plain(af.leader.desc), 620, 220);
-    g.fillStyle = '#8ea3e8'; g.font = F('700', 16); g.fillText('パズドラ キャラ合成ラボ  #パズドラ合成ラボ   ' + E.coreName(r.parents[0].name) + ' × ' + E.coreName(r.parents[1].name), 44, H - 28);
+    g.fillStyle = '#8ea3e8'; g.font = F('700', 16); g.fillText('パズドラフュージョンラボ  #パズドラフュージョンラボ   ' + E.coreName(r.parents[0].name) + ' × ' + E.coreName(r.parents[1].name), 44, H - 28);
     if (useAi) { try { g.getImageData(0, 0, 1, 1); } catch (e) { return savePng(r, true); } }
     c.toBlob((blob) => {
       if (!blob) { toast('画像を作成できませんでした'); return; }
