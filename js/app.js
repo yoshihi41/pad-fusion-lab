@@ -368,7 +368,7 @@
     if (!ia || !ib) return null;
     const mk = (ic, p) => ({ cut: PadFusion.segment(ic.img, ic.sx, ic.sy), name: p.name + ' ' + (byId.get(p.id)[2] || ''), weapon: !!(byId.get(p.id)[15] & 8) });
     const m = PALETTE[r.attrs[0]] || PALETTE[0], sc = PALETTE[r.attrs[1] >= 0 ? r.attrs[1] : r.attrs[0]] || PALETTE[0];
-    const res = PadFusion.compose({ W: 512, pal: m, pal2: sc, rng: E.makeRng('fusion' + r.seed), A: mk(ia, r.parents[0]), B: mk(ib, r.parents[1]) });
+    const res = PadFusion.compose({ W: 512, pal: m, pal2: sc, types: r.types, rng: E.makeRng('fusion' + r.seed), A: mk(ia, r.parents[0]), B: mk(ib, r.parents[1]) });
     res.canvas.dataset.label = res.label;
     return res.canvas;
   }
@@ -527,17 +527,17 @@
   }
 
   // ---------- result (パズドラ「モンスター詳細」風) ----------
-  function skillPanel(title, s, evoTag) {
-    const turn = s.cdMax ? 'ターン ' + (s.cdMax === s.cdMin ? s.cdMax : s.cdMax + ' → ' + s.cdMin) : '';
-    return '<div class="pd-box"><div class="pd-boxhead">' + (evoTag ? '<span class="stage-tag">' + esc(evoTag) + '</span>' : '') + '<span class="nm">' + esc(s.name) + '</span>' + (turn ? '<span class="cd">' + turn + '</span>' : '') + '</div><p>' + skillHtml(s.desc) + '</p></div>';
+  function skillPanel(title, s, evoTag, cls) {
+    const turn = s.cdMax ? 'Lv.最大　ターン:' + (s.cdMax === s.cdMin ? s.cdMax : s.cdMax + '→' + s.cdMin) : '';
+    return '<div class="pd-skill ' + (cls || '') + '"><div class="pd-bar"><span class="chip">' + esc(title || 'スキル') + '</span>' + (evoTag ? '<span class="stage-tag">' + esc(evoTag) + '</span>' : '') + '<span class="nm">' + esc(s.name) + '</span>' + (turn ? '<span class="cd">' + turn + '</span>' : '') + '</div><p>' + skillHtml(s.desc) + '</p></div>';
   }
   function formBody(f, r, isFinal) {
-    let h = '<div class="pd-sec"><div class="pd-lab">スキル' + (isFinal && r.evolving ? '(進化スキル)' : '') + '</div>';
+    let h = '<div class="pd-sec">';
     if (f.evolving) h += '<div class="pd-stack">' + f.evolving.map((s, i) => skillPanel('', s, '進化' + (i + 1))).join('') + '</div>';
     else if (f.active && f.active.desc) h += skillPanel('', f.active);
     else h += '<div class="note" style="margin:0">なし</div>';
     h += '</div>';
-    h += '<div class="pd-sec"><div class="pd-lab ls">リーダースキル</div>' + (f.leader && f.leader.desc ? '<div class="pd-box"><div class="pd-boxhead"><span class="nm">' + esc(f.leader.name) + '</span></div><p>' + skillHtml(f.leader.desc) + '</p></div>' : '<div class="note" style="margin:0">なし</div>') + '</div>';
+    h += '<div class="pd-sec">' + (f.leader && f.leader.desc ? skillPanel('リーダースキル', { name: f.leader.name, desc: f.leader.desc }, '', 'ls') : '<div class="note" style="margin:0">なし</div>') + '</div>';
     h += '<div class="pd-sec"><div class="pd-lab awk-lab">覚醒スキル<span class="cnt-badge">' + f.awakenings.length + '</span></div><div class="pd-awks">' + f.awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
     const sync = f.sync || [];
     if (f.superAwakenings.length || sync.length) {
@@ -588,13 +588,15 @@
     const attrs = r.attrs.filter((a) => a >= 0);
     const post = E.buildPostText(r, shareUrl(r));
     let h = '<div class="result pd">';
-    h += '<div class="pd-head"><span class="pd-no">No.NEW</span><h2 class="pd-name">' + esc(r.name) + '</h2></div>';
+    h += '<div class="pd-head"><div class="pd-line1"><span class="pd-no">No.NEW</span><h2 class="pd-name">' + esc(r.name) + '</h2></div><div class="pd-starbar">' + '★'.repeat(Math.min(r.rarity, 10)) + '</div></div>';
+    h += '<div class="pd-typebar">' + r.types.map((t) => '<span class="tb">' + typeIcon(t) + esc(TYPE_NAME[t] || '') + '</span>').join('') + '</div>';
     h += '<div class="pd-main"><div class="pd-left">';
-    h += '<div class="pd-art a' + attrs[0] + '">' +
+    h += '<div class="pd-artrow"><div class="pd-art a' + attrs[0] + '">' +
       '<div class="layer emblem">' + emblemSvg(r, true) + '</div><div class="layer fusion"></div><img class="layer ai" alt="AI生成イメージ" decoding="async">' +
       '<div class="pd-attrs">' + attrs.map((a) => orb(a)).join('') + '</div><div class="pd-types">' + r.types.map(typeIcon).join('') + '</div>' +
       '<div class="pd-stars">' + '★'.repeat(Math.min(r.rarity, 10)) + '</div>' +
-      '<div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div>';
+      '<div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div>' +
+      '<div class="pd-awcol">' + r.forms[r.forms.length - 1].awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
     h += '<div class="pd-modes" role="tablist"><button type="button" class="mtab" data-mode="fusion">① 図鑑フュージョン</button><button type="button" class="mtab" data-mode="ai">② AI創造(β)</button></div>';
     h += '<div class="pd-aicta" hidden><p>AIがこの属性・タイプの<b>オリジナル</b>モンスターを描き下ろします。</p><button type="button" class="btn btn-pink" data-act="ai">🎨 AIで創造する</button><p class="note" style="margin:6px 0 0"></p></div>';
     h += '<div class="pd-badges"><span class="bdg gold">★' + r.rarity + '</span><span class="bdg">コスト ' + r.cost + '</span><span class="bdg pink pd-kind" hidden></span><span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' + (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '</div>';

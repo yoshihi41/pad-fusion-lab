@@ -419,3 +419,31 @@ a { color: #ffd98a; }
 .pd-awks .grp { align-self: center; font-size: 11px; font-weight: 900; color: #ffd54a; margin: 0 2px 0 6px; }
 .pd-awks .grp:first-child { margin-left: 0; }
 .bk-head, .bk-tools, .bk-bar { background: linear-gradient(180deg, #3a2612, #22140a) !important; }
+
+/* ===== v4: パズドラ詳細画面にさらに寄せる ===== */
+.pd-head { display: block; padding: 6px 12px 4px; background: linear-gradient(180deg, #8fb04a 0%, #5d8a22 45%, #3f6414 100%); border-bottom: 3px solid #1f3508; box-shadow: inset 0 2px 0 rgba(255,255,255,.4), inset 0 -2px 0 rgba(0,0,0,.25); }
+.pd-line1 { display: flex; align-items: baseline; gap: 10px; }
+.pd-starbar { color: #ffe35a; font-size: 15px; letter-spacing: 1px; text-shadow: 0 1px 0 #6a4a00, 0 0 4px rgba(255,220,80,.8); line-height: 1.1; }
+.pd-typebar { display: flex; gap: 8px; margin: 8px 12px 8px; }
+.tb { display: inline-flex; align-items: center; gap: 4px; padding: 2px 12px 2px 4px; border-radius: 8px; background: linear-gradient(180deg, #7a5a22, #3e2a0e); border: 2px solid #d9b45a; font-weight: 900; font-size: 13px; box-shadow: inset 0 1px 0 rgba(255,255,255,.3); }
+.pd-artrow { display: flex; gap: 6px; justify-content: center; align-items: flex-start; }
+.pd-artrow .pd-art { flex: 1 1 auto; margin: 0; max-width: 360px; }
+.pd-awcol { display: flex; flex-direction: column; gap: 3px; padding: 4px; background: rgba(0,0,0,.45); border: 2px solid #8a5a1c; border-radius: 10px; }
+.pd-awcol .aw { width: 30px; height: 30px; }
+html.sp-awoken .pd-awcol .aw { background-size: 90px auto; background-position: 0 calc(var(--i) * -30px); }
+.pd-skill { margin-top: 8px; border: 2px solid #d9a04a; border-radius: 10px; overflow: hidden; background: linear-gradient(180deg, #4a3118, #2b1b0d); box-shadow: 0 2px 0 #1a0f07; }
+.pd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 8px; background: linear-gradient(180deg, #7a5524, #4a3015); border-bottom: 2px solid #d9a04a; }
+.pd-bar .chip { background: linear-gradient(180deg, #ffb84a, #d9660a); color: #fff; border: 2px solid #fff3c0; border-radius: 6px; padding: 0 8px; font-size: 12px; font-weight: 900; text-shadow: 0 1px 0 #6a2a00; }
+.pd-skill.ls .chip { background: linear-gradient(180deg, #ffb84a, #d9660a); }
+.pd-bar .nm { font-weight: 900; font-size: 15px; color: #ffd98a; }
+.pd-bar .cd { margin-left: auto; font-size: 12px; font-weight: 900; color: #fff; }
+.pd-skill p { margin: 0; padding: 8px 10px; font-size: 14px; line-height: 1.55; }
+.pd-lab { border-radius: 6px 6px 0 0; }
+.hero-orbs .orb { box-shadow: 0 3px 0 rgba(0,0,0,.4); }
+.picker h2 { font-size: 15px; }
+.slot .icon { box-shadow: 0 0 0 2px #1a0f07; }
+.btn { border-radius: 10px; letter-spacing: .04em; }
+.btn-fuse { border: 3px solid #fff3c0; border-radius: 16px; box-shadow: 0 5px 0 #8a3a00, 0 10px 18px rgba(0,0,0,.5), inset 0 2px 0 rgba(255,255,255,.6); }
+.panel, .picker { border-radius: 14px; }
+@media (max-width: 520px) { .pd-awcol .aw { width: 26px; height: 26px; } html.sp-awoken .pd-awcol .aw { background-size: 78px auto; background-position: 0 calc(var(--i) * -26px); } }
+.pd-art .pd-types { display: none; }

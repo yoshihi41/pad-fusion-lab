@@ -172,6 +172,129 @@
     const gr = vertical ? g.createLinearGradient(0, x0, 0, x1) : g.createLinearGradient(x0, 0, x1, 0);
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); g.fillStyle = gr; g.fillRect(0, 0, W, W); g.restore();
   }
+  // ---- ラプラシアンピラミッド・ブレンド(周波数帯ごとに境界の幅を変えて、継ぎ目なく溶かし合わせる) ----
+  const NB = 384;
+  function toF(c) {
+    const d = c.getContext('2d').getImageData(0, 0, NB, NB).data, f = new Float32Array(NB * NB * 4);
+    for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; f[i] = d[i] / 255 * a; f[i + 1] = d[i + 1] / 255 * a; f[i + 2] = d[i + 2] / 255 * a; f[i + 3] = a; }
+    return f;
+  }
+  function dn(a, w, h, ch) {
+    const w2 = w >> 1, h2 = h >> 1, o = new Float32Array(w2 * h2 * ch);
+    for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) for (let k = 0; k < ch; k++) {
+      const i = ((2 * y) * w + 2 * x) * ch + k;
+      o[(y * w2 + x) * ch + k] = (a[i] + a[i + ch] + a[i + w * ch] + a[i + w * ch + ch]) / 4;
+    }
+    return o;
+  }
+  function upf(a, w, h, ch, tw, th) {
+    const o = new Float32Array(tw * th * ch);
+    for (let y = 0; y < th; y++) {
+      const sy = Math.max(0, Math.min(h - 1.001, (y + 0.5) * h / th - 0.5)), y0 = sy | 0, fy = sy - y0;
+      for (let x = 0; x < tw; x++) {
+        const sx = Math.max(0, Math.min(w - 1.001, (x + 0.5) * w / tw - 0.5)), x0 = sx | 0, fx = sx - x0;
+        for (let k = 0; k < ch; k++) {
+          const i = (y0 * w + x0) * ch + k;
+          o[(y * tw + x) * ch + k] = (a[i] * (1 - fx) + a[i + ch] * fx) * (1 - fy) + (a[i + w * ch] * (1 - fx) + a[i + w * ch + ch] * fx) * fy;
+        }
+      }
+    }
+    return o;
+  }
+  function pyr(a, ch, L) { const P = [a]; let w = NB; for (let k = 1; k < L; k++) { P.push(dn(P[k - 1], w, w, ch)); w >>= 1; } return P; }
+  // cA/cB: 任意サイズのキャンバス, maskC: 不透明部分=Bを採用する領域(NBサイズ)
+  function lapBlend(cA, cB, maskC, L) {
+    L = L || 5;
+    const sc = (c) => { const [t, g] = mk(NB); g.drawImage(c, 0, 0, NB, NB); return t; };
+    const A = sc(cA), B = sc(cB);
+    const wide = (inv) => {
+      const [t, g] = mk(NB); try { g.filter = 'blur(' + (NB * 0.04) + 'px)'; } catch (e) { /* ignore */ } g.drawImage(maskC, 0, 0); g.filter = 'none';
+      if (inv) { const [u, ug] = mk(NB); ug.fillStyle = '#000'; ug.fillRect(0, 0, NB, NB); ug.globalCompositeOperation = 'destination-out'; ug.drawImage(t, 0, 0); return u; }
+      return t;
+    };
+    // 相手側にはみ出す部分は、混ぜる領域の周辺だけ見せる(輪郭は和集合に近づく)
+    const fill = (base, other, m) => { const [t, g] = mk(NB); const [o, og] = mk(NB); og.drawImage(other, 0, 0); og.globalCompositeOperation = 'destination-in'; og.drawImage(m, 0, 0); g.drawImage(o, 0, 0); g.drawImage(base, 0, 0); return t; };
+    const A2 = fill(A, B, wide(false)), B2 = fill(B, A, wide(true));
+    const fa = toF(A2), fb = toF(B2);
+    const md = maskC.getContext('2d').getImageData(0, 0, NB, NB).data, fm = new Float32Array(NB * NB);
+    for (let i = 0; i < NB * NB; i++) fm[i] = md[i * 4 + 3] / 255;
+    const GA = pyr(fa, 4, L), GB = pyr(fb, 4, L), GM = pyr(fm, 1, L);
+    const sz = (k) => NB >> k;
+    let R = null;
+    for (let k = L - 1; k >= 0; k--) {
+      const n = sz(k), len = n * n;
+      let LA, LB;
+      if (k === L - 1) { LA = GA[k]; LB = GB[k]; } else {
+        const ua = upf(GA[k + 1], sz(k + 1), sz(k + 1), 4, n, n), ub = upf(GB[k + 1], sz(k + 1), sz(k + 1), 4, n, n);
+        LA = new Float32Array(len * 4); LB = new Float32Array(len * 4);
+        for (let i = 0; i < len * 4; i++) { LA[i] = GA[k][i] - ua[i]; LB[i] = GB[k][i] - ub[i]; }
+      }
+      const bl = new Float32Array(len * 4);
+      for (let i = 0; i < len; i++) { const m = GM[k][i]; for (let c = 0; c < 4; c++) bl[i * 4 + c] = LB[i * 4 + c] * m + LA[i * 4 + c] * (1 - m); }
+      if (k === L - 1) R = bl;
+      else { const u = upf(R, sz(k + 1), sz(k + 1), 4, n, n); for (let i = 0; i < len * 4; i++) u[i] += bl[i]; R = u; }
+    }
+    const [out, og] = mk(NB); const im = og.createImageData(NB, NB);
+    for (let i = 0; i < NB * NB; i++) {
+      const a = Math.max(0, Math.min(1, R[i * 4 + 3]));
+      for (let c = 0; c < 3; c++) im.data[i * 4 + c] = a > 0.004 ? Math.max(0, Math.min(255, R[i * 4 + c] / a * 255)) : 0;
+      im.data[i * 4 + 3] = a * 255;
+    }
+    og.putImageData(im, 0, 0);
+    return out;
+  }
+  // 混ぜる領域(B採用)のマスク。k = NBスケール
+  function maskShape(kind, rng, cx, cy, hh) {
+    const [m, g] = mk(NB); g.fillStyle = '#000';
+    const e = (x, y, rx, ry, rot) => { g.beginPath(); g.ellipse(x, y, rx, ry, rot || 0, 0, 7); g.fill(); };
+    if (kind === 'face') e(cx, cy - hh * 0.04, hh * 0.27, hh * 0.31);
+    else if (kind === 'hair') { e(cx, cy - hh * 0.3, hh * 0.34, hh * 0.2); }
+    else if (kind === 'half') g.fillRect(cx, 0, NB, NB);
+    else if (kind === 'top') g.fillRect(0, 0, NB, cy - hh * 0.04);
+    else if (kind === 'diag') { g.beginPath(); g.moveTo(cx - hh * 0.1, 0); g.lineTo(NB, 0); g.lineTo(NB, NB); g.lineTo(cx + hh * 0.3, NB); g.closePath(); g.fill(); }
+    else { // patch: 有機的なまだら
+      for (let i = 0; i < 4; i++) e(cx + (rng() - 0.5) * hh * 0.6, cy + (rng() - 0.5) * hh * 0.7, hh * (0.12 + rng() * 0.14), hh * (0.12 + rng() * 0.16), rng() * 3);
+    }
+    return m;
+  }
+
+  // ---- 手続き的な装飾(タイプから: 翼/光輪/角/歯車/斬撃) ----
+  function feather(g, len, w, c1, c2) {
+    const gr = g.createLinearGradient(0, 0, len, 0); gr.addColorStop(0, c1); gr.addColorStop(1, c2);
+    g.fillStyle = gr; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(len * 0.5, -w, len, 0); g.quadraticCurveTo(len * 0.5, w * 0.7, 0, 0); g.fill();
+  }
+  function wings(g, cx, cy, size, pal, bat) {
+    [-1, 1].forEach((dir) => {
+      for (let i = 0; i < 8; i++) {
+        g.save(); g.translate(cx + dir * size * 0.08, cy); g.scale(dir, 1);
+        g.rotate(-1.15 + i * 0.22); const len = size * (1.05 - i * 0.06);
+        if (bat) { g.strokeStyle = pal[2]; g.lineWidth = 4; g.beginPath(); g.moveTo(0, 0); g.lineTo(len, 0); g.stroke(); } else feather(g, len, size * 0.1, pal[0], pal[1]);
+        g.restore();
+      }
+      if (bat) { g.save(); g.translate(cx, cy); g.scale(dir, 1); g.fillStyle = pal[1]; g.strokeStyle = pal[0]; g.lineWidth = 3; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(size * 0.08, 0); for (let i = 0; i < 8; i++) { const a = -1.15 + i * 0.22; g.lineTo(Math.cos(a) * size * (1.05 - i * 0.06) * 0.98 + size * 0.08, Math.sin(a) * size * (1.05 - i * 0.06) * 0.98); } g.closePath(); g.fill(); g.stroke(); g.restore(); }
+    });
+  }
+  function embellish(g, W, types, pal, rng, top, cy0, H) {
+    const has = (t) => types.indexOf(t) >= 0, cx = W / 2;
+    g.save(); g.globalAlpha = 0.7;
+    if (has(5) || has(3)) { wings(g, cx, cy0 - H * 0.08, H * 0.5, ['#ffffff', pal[0]], false); }
+    else if (has(7)) { wings(g, cx, cy0 - H * 0.05, H * 0.46, pal, true); }
+    else if (has(4)) { wings(g, cx, cy0 - H * 0.02, H * 0.46, [pal[0], pal[1]], false); }
+    if (has(8)) { for (let i = 0; i < 2; i++) { const r = H * (0.34 - i * 0.1), x = cx + (i ? 1 : -1) * H * 0.26; g.strokeStyle = pal[0]; g.globalAlpha = 0.55; g.lineWidth = 7; g.beginPath(); g.arc(x, cy0 - H * 0.1, r, 0, 7); g.stroke(); g.setLineDash([12, 10]); g.lineWidth = 14; g.beginPath(); g.arc(x, cy0 - H * 0.1, r + 10, 0, 7); g.stroke(); g.setLineDash([]); } }
+    g.restore();
+    g.save(); g.globalCompositeOperation = 'lighter';
+    if (has(6)) { for (let i = 0; i < 3; i++) { const y = cy0 - H * 0.3 + i * H * 0.22; const gr = g.createLinearGradient(cx - H * 0.5, y, cx + H * 0.5, y - H * 0.25); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.strokeStyle = gr; g.lineWidth = 3 + i * 2; g.beginPath(); g.moveTo(cx - H * 0.55, y + H * 0.05); g.lineTo(cx + H * 0.55, y - H * 0.28); g.stroke(); } }
+    if (has(2)) { g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 6; g.beginPath(); g.ellipse(cx, cy0 - H * 0.05, H * 0.46, H * 0.5, 0, 0, 7); g.stroke(); }
+    g.restore();
+    return { halo: has(5) || has(3), horns: has(7) || has(4) };
+  }
+  function frontDeco(g, W, info, pal, top, cy0, H) {
+    g.save();
+    if (info.halo) { g.strokeStyle = 'rgba(255,236,150,.95)'; g.lineWidth = 7; g.shadowColor = '#ffe27a'; g.shadowBlur = 18; g.beginPath(); g.ellipse(W / 2, top + H * 0.02, H * 0.2, H * 0.055, 0, 0, 7); g.stroke(); }
+    if (info.horns) { [-1, 1].forEach((d) => { const x = W / 2; g.fillStyle = pal[1]; g.strokeStyle = pal[0]; g.lineWidth = 3; g.beginPath(); g.moveTo(x + d * H * 0.08, top + H * 0.14); g.quadraticCurveTo(x + d * H * 0.16, top + H * 0.06, x + d * H * 0.22, top - H * 0.02); g.quadraticCurveTo(x + d * H * 0.26, top + H * 0.08, x + d * H * 0.2, top + H * 0.18); g.closePath(); g.fill(); g.stroke(); }); }
+    g.restore();
+  }
+
   function backdrop(g, W, pal) {
     const bg = g.createRadialGradient(W / 2, W * 0.55, 20, W / 2, W * 0.55, W * 0.8);
     bg.addColorStop(0, pal[1]); bg.addColorStop(0.35, pal[2]); bg.addColorStop(1, '#0a0705');
@@ -203,37 +326,22 @@
     const layer = document.createElement('canvas'); layer.width = layer.height = W;
     const lg = layer.getContext('2d'); lg.imageSmoothingQuality = 'high';
     const H = W * 0.78, cy0 = W * 0.52;
+    const deco = embellish(g, W, opts.types || [], pal, rng, W * 0.14, cy0, H);
+    const topY = cy0 - H / 2;
     if (info.kind === 'chimera') {
-      const recipe = ['face', 'half', 'absorb'][Math.floor(rng() * 3)];
-      const flip = rng() < 0.5;
+      const flip = rng() < 0.5, k = NB / W;
       const [nA] = mk(W); place(nA.getContext('2d'), baseC, W / 2, cy0, H, 0, false, true);
       const [nB] = mk(W); place(nB.getContext('2d'), itemC, W / 2, cy0, H, 0, flip, true);
-      colorMatch(nB, nA, recipe === 'absorb' ? 0.9 : 0.55);
-      if (recipe === 'face') {
-        // 顔まわりをもう一方に「吸収」させ、境界を色と輪郭で馴染ませる
-        const cyF = cy0 - H * 0.06, rx = H * 0.3, ry = H * 0.34;
-        ellipseMask(nB, W / 2, cyF, rx, ry, 'destination-in', 1);
-        ellipseMask(nA, W / 2, cyF, rx * 0.95, ry * 0.95, 'destination-out', 0.9);
-        lg.drawImage(nA, 0, 0); lg.drawImage(nB, 0, 0);
-      } else if (recipe === 'half') {
-        const x0 = W / 2 - W * 0.12, x1 = W / 2 + W * 0.12;
-        const ng = nB.getContext('2d'); sideMask(nB, W, x0, x1, 'destination-in', false);
-        const ghost = document.createElement('canvas'); ghost.width = ghost.height = W; const gg = ghost.getContext('2d'); gg.drawImage(nB, 0, 0);
-        sideMask(nA, W, x1, x0, 'destination-in', false); // 反対側だけ残す(境界で重なりをブレンド)
-        lg.drawImage(nA, 0, 0); lg.drawImage(ghost, 0, 0); void ng;
-      } else {
-        // 吸収: 相手が背後でオーラ/翼のように広がり、本体の色に染まる
-        const [big] = mk(W); place(big.getContext('2d'), itemC, W / 2, cy0 - H * 0.04, H * 1.28, 0, flip, true);
-        colorMatch(big, nA, 0.9);
-        lg.save(); lg.globalAlpha = 0.7; try { lg.filter = 'blur(1.2px)'; } catch (e) { /* ignore */ } lg.drawImage(big, 0, 0); lg.restore();
-        lg.drawImage(nA, 0, 0);
-        ellipseMask(nB, W / 2, cy0 - H * 0.08, H * 0.2, H * 0.24, 'destination-in', 1);
-        lg.save(); lg.globalAlpha = 0.55; lg.drawImage(nB, 0, 0); lg.restore();
-      }
-      // 全体を属性色で統一
+      colorMatch(nB, nA, 0.6);
+      const recipes = ['face', 'half', 'diag', 'patch', 'top'];
+      const recipe = recipes[Math.floor(rng() * recipes.length)];
+      const maskC = maskShape(recipe, rng, W / 2 * k, cy0 * k, H * k);
+      const bl = lapBlend(nA, nB, maskC, 5);
+      lg.drawImage(bl, 0, 0, W, W);
       lg.globalCompositeOperation = 'source-atop';
       const cg = lg.createLinearGradient(0, 0, W, W); cg.addColorStop(0, pal[1]); cg.addColorStop(1, pal2[1]);
-      lg.globalAlpha = 0.2; lg.fillStyle = cg; lg.fillRect(0, 0, W, W); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
+      lg.globalAlpha = 0.16; lg.fillStyle = cg; lg.fillRect(0, 0, W, W); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
+      info.label = info.label + '(' + { face: '顔融合', half: '左右融合', diag: '斜め融合', patch: '部位まだら', top: '頭部融合' }[recipe] + ')';
     } else if (info.kind === 'hold') {
       const left = rng() < 0.5;
       const sg = left ? -1 : 1;
@@ -253,13 +361,10 @@
       const [nA] = mk(W); place(nA.getContext('2d'), baseC, W / 2, cy0, H * 0.92, 0, false, false);
       const [nB] = mk(W); place(nB.getContext('2d'), itemC, W / 2, cy0, H * 0.92, 0, false, false);
       colorMatch(nB, nA, 0.45);
-      const hybrid = (top, bot, flipIt) => {
-        const [o, og] = mk(W), [t] = mk(W);
-        t.getContext('2d').drawImage(top, 0, 0); sideMask(t, W, cy0 - H * 0.12, cy0 + H * 0.12, 'destination-out', true);   // 上半分
-        const [bt] = mk(W); bt.getContext('2d').drawImage(bot, 0, 0); sideMask(bt, W, cy0 - H * 0.12, cy0 + H * 0.12, 'destination-in', true); // 下半分
-        og.drawImage(bt, 0, 0); og.drawImage(t, 0, 0);
-        if (!flipIt) return o;
-        const [f, fg] = mk(W); fg.translate(W, 0); fg.scale(-1, 1); fg.drawImage(o, 0, 0); return f;
+      const hybrid = (x, y, flipIt) => {
+        const k = NB / W, mskC = maskShape(flipIt ? 'half' : 'diag', rng, W / 2 * k, cy0 * k, H * k);
+        const o = lapBlend(x, y, mskC, 5);
+        const [f, fg] = mk(W); if (flipIt) { fg.translate(W, 0); fg.scale(-1, 1); } fg.drawImage(o, 0, 0, W, W); return f;
       };
       const h1 = hybrid(nA, nB, false), h2 = hybrid(nB, nA, true);
       const twin = info.label !== '双武装';
@@ -282,6 +387,7 @@
     sh.addColorStop(0, 'rgba(0,0,0,.55)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
     g.save(); g.translate(0, W * 0.86); g.scale(1, 0.22); g.translate(0, -W * 0.86); g.fillStyle = sh; g.beginPath(); g.arc(W / 2, W * 0.86, W * 0.3, 0, 7); g.fill(); g.restore();
     g.drawImage(layer, 0, 0);
+    if (info.kind !== 'dual') frontDeco(g, W, deco, pal, topY, cy0, H);
     // キラキラ
     for (let i = 0; i < 14; i++) {
       const x = 16 + rng() * (W - 32), y = 16 + rng() * (W * 0.8), z = 1.5 + rng() * 4;
