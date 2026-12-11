@@ -246,7 +246,8 @@
     const amp = { hp: 0.14, atk: 0.14, rcv: 0.3 };
     const lv99 = {};
     ['hp', 'atk', 'rcv'].forEach((k) => { lv99[k] = Math.max(1, Math.round(baseStat(k) * (1 - amp[k] / 2 + amp[k] * pc(k)) * (0.985 + rng() * 0.03))); });
-    const lb = T1.lb;
+    // 進化キャラはLv110/120にならない(シンクロ覚醒で強化)。非進化キャラは必ずLv120まで
+    const lb = T1.pre ? 0 : (T1.lb || 30);
     // 下限保証: 最大Lv(Lv120/Lv99)+297 でも HP12000 / 攻撃8000 / 回復1000 を下回らない
     const FLOOR = { hp: [12000, 4200], atk: [8000, 2800], rcv: [1000, 420] };
     ['hp', 'atk', 'rcv'].forEach((k, i) => {
@@ -294,7 +295,7 @@
       awakenings[slot] = cand[0];
     }
     if (!awakenings.includes(56) && !awakenings.includes(21)) awakenings[awakenings.length - 1 - Math.floor(rng() * 3)] = 56;
-    const superAwakenings = T1.sa.map((id) => remapAwk(id, m1));
+    let superAwakenings = T1.sa.map((id) => remapAwk(id, m1));
     if (superAwakenings.length && rng() < 0.5) {
       const ex = [];
       T2.sa.forEach((id) => ex.push(remapAwk(id, m2)));
@@ -305,9 +306,12 @@
 
     // 進化
     const evolves = !!T1.pre;
+    const saAll = superAwakenings.slice();
+    const sync = evolves ? Array.from(new Set([138, 142].concat(saAll))) : [138, 142];
+    if (evolves) superAwakenings = [];
     let forms;
     const finalName = evolves ? epithet + '・' + baseName : baseName;
-    const finalForm = { label: evolves ? '究極進化' : '非進化', name: finalName, rarity, awakenings, superAwakenings, active, leader, evolving };
+    const finalForm = { label: evolves ? '究極進化' : '非進化', name: finalName, rarity, awakenings, superAwakenings, sync, active, leader, evolving };
     if (evolves) {
       const p = T1.pre;
       const pAct = p.as ? { name: genSkillName(rng, baseName, sub), desc: r1(p.as.d), cdMax: p.as.c[0], cdMin: p.as.c[1] } : { name: '兆しの力', desc: '', cdMax: 0, cdMin: 0 };
@@ -321,7 +325,7 @@
 
     return {
       seed: A.id + 'x' + B.id + '#' + variant, variant, parents: [A, B], name: finalName, baseName, epithet, attrs, types, rarity, cost, stats,
-      evolves, evolving, forms, awakenings, superAwakenings, active, leader, rank, latent: 8, latentPlan: latentPlan(types),
+      evolves, evolving, forms, awakenings, superAwakenings, sync, active, leader, rank, latent: 8, latentPlan: latentPlan(types),
       templates: [T1.id, T2.id],
     };
   }

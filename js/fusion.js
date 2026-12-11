@@ -8,7 +8,7 @@
   function segment(img, sx, sy) {
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(img, sx + 2, sy + 2, S - 4, S - 4, 0, 0, S, S);
+    g.drawImage(img, sx, sy, 96, 96, 0, 0, S, S);
     const d = g.getImageData(0, 0, S, S).data;
     const bg = new Uint8Array(S * S);          // 1 = 背景
     const seedC = new Int16Array(S * S * 3);
@@ -138,6 +138,40 @@
     return { kind: 'chimera', label: '融合キメラ', base: A, item: B };
   }
 
+  const mk = (W) => { const c = document.createElement('canvas'); c.width = c.height = W; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; return [c, g]; };
+  // 色味を合わせる(平均/分散を参照側へ寄せる)。k=0..1
+  function colorMatch(c, ref, k) {
+    const stat = (cv) => {
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; const m = [0, 0, 0], q = [0, 0, 0]; let n = 0;
+      for (let i = 0; i < d.length; i += 16) if (d[i + 3] > 128) { n++; for (let j = 0; j < 3; j++) { m[j] += d[i + j]; q[j] += d[i + j] * d[i + j]; } }
+      if (!n) return null;
+      return { m: m.map((x) => x / n), sd: q.map((x, j) => Math.sqrt(Math.max(1, x / n - (m[j] / n) * (m[j] / n)))) };
+    };
+    const a = stat(c), b = stat(ref); if (!a || !b) return;
+    const g = c.getContext('2d'), im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      for (let j = 0; j < 3; j++) {
+        const v = (d[i + j] - a.m[j]) / a.sd[j] * Math.min(1.6, Math.max(0.6, b.sd[j])) + b.m[j];
+        d[i + j] = Math.max(0, Math.min(255, d[i + j] * (1 - k) + v * k));
+      }
+    }
+    g.putImageData(im, 0, 0);
+  }
+  // 楕円(ぼかし縁)でくり抜く / 消す
+  function ellipseMask(c, cx, cy, rx, ry, mode, strength) {
+    const g = c.getContext('2d'); g.save();
+    g.globalCompositeOperation = mode; g.globalAlpha = strength == null ? 1 : strength;
+    g.translate(cx, cy); g.scale(1, ry / rx);
+    const gr = g.createRadialGradient(0, 0, rx * 0.45, 0, 0, rx);
+    gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(-rx * 2, -rx * 2, rx * 4, rx * 4); g.restore();
+  }
+  function sideMask(c, W, x0, x1, mode, vertical) {
+    const g = c.getContext('2d'); g.save(); g.globalCompositeOperation = mode;
+    const gr = vertical ? g.createLinearGradient(0, x0, 0, x1) : g.createLinearGradient(x0, 0, x1, 0);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); g.fillStyle = gr; g.fillRect(0, 0, W, W); g.restore();
+  }
   function backdrop(g, W, pal) {
     const bg = g.createRadialGradient(W / 2, W * 0.55, 20, W / 2, W * 0.55, W * 0.8);
     bg.addColorStop(0, pal[1]); bg.addColorStop(0.35, pal[2]); bg.addColorStop(1, '#0a0705');
@@ -170,28 +204,36 @@
     const lg = layer.getContext('2d'); lg.imageSmoothingQuality = 'high';
     const H = W * 0.78, cy0 = W * 0.52;
     if (info.kind === 'chimera') {
-      const style = ['head', 'split', 'diag'][Math.floor(rng() * 3)];
+      const recipe = ['face', 'half', 'absorb'][Math.floor(rng() * 3)];
       const flip = rng() < 0.5;
-      place(lg, baseC, W / 2, cy0, H, 0, false, true);
-      const top = document.createElement('canvas'); top.width = top.height = W;
-      const tg = top.getContext('2d'); tg.imageSmoothingQuality = 'high';
-      place(tg, itemC, W / 2, cy0, H, 0, flip, true);
-      let gr;
-      if (style === 'head') gr = tg.createLinearGradient(0, cy0 - H / 2, 0, cy0 + H / 2);
-      else if (style === 'split') gr = tg.createLinearGradient(W * 0.2, 0, W * 0.8, 0);
-      else gr = tg.createLinearGradient(W * 0.25, cy0 - H / 2, W * 0.75, cy0 + H / 2);
-      const k = style === 'head' ? 0.46 : 0.5;
-      gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(Math.max(0, k - 0.06), 'rgba(0,0,0,1)'); gr.addColorStop(Math.min(1, k + 0.06), 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-      tg.globalCompositeOperation = 'destination-in'; tg.fillStyle = gr; tg.fillRect(0, 0, W, W);
-      // 土台側の該当部分を消してから重ねる(二重写りを防ぐ)
-      const hole = document.createElement('canvas'); hole.width = hole.height = W; const hg = hole.getContext('2d');
-      hg.drawImage(top, 0, 0); hg.globalCompositeOperation = 'source-in'; hg.fillStyle = '#000'; hg.fillRect(0, 0, W, W);
-      lg.globalAlpha = 0.35; lg.globalCompositeOperation = 'destination-out'; lg.drawImage(hole, 0, 0); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
-      lg.drawImage(top, 0, 0);
-      // 属性色で馴染ませる
+      const [nA] = mk(W); place(nA.getContext('2d'), baseC, W / 2, cy0, H, 0, false, true);
+      const [nB] = mk(W); place(nB.getContext('2d'), itemC, W / 2, cy0, H, 0, flip, true);
+      colorMatch(nB, nA, recipe === 'absorb' ? 0.9 : 0.55);
+      if (recipe === 'face') {
+        // 顔まわりをもう一方に「吸収」させ、境界を色と輪郭で馴染ませる
+        const cyF = cy0 - H * 0.06, rx = H * 0.3, ry = H * 0.34;
+        ellipseMask(nB, W / 2, cyF, rx, ry, 'destination-in', 1);
+        ellipseMask(nA, W / 2, cyF, rx * 0.95, ry * 0.95, 'destination-out', 0.9);
+        lg.drawImage(nA, 0, 0); lg.drawImage(nB, 0, 0);
+      } else if (recipe === 'half') {
+        const x0 = W / 2 - W * 0.12, x1 = W / 2 + W * 0.12;
+        const ng = nB.getContext('2d'); sideMask(nB, W, x0, x1, 'destination-in', false);
+        const ghost = document.createElement('canvas'); ghost.width = ghost.height = W; const gg = ghost.getContext('2d'); gg.drawImage(nB, 0, 0);
+        sideMask(nA, W, x1, x0, 'destination-in', false); // 反対側だけ残す(境界で重なりをブレンド)
+        lg.drawImage(nA, 0, 0); lg.drawImage(ghost, 0, 0); void ng;
+      } else {
+        // 吸収: 相手が背後でオーラ/翼のように広がり、本体の色に染まる
+        const [big] = mk(W); place(big.getContext('2d'), itemC, W / 2, cy0 - H * 0.04, H * 1.28, 0, flip, true);
+        colorMatch(big, nA, 0.9);
+        lg.save(); lg.globalAlpha = 0.7; try { lg.filter = 'blur(1.2px)'; } catch (e) { /* ignore */ } lg.drawImage(big, 0, 0); lg.restore();
+        lg.drawImage(nA, 0, 0);
+        ellipseMask(nB, W / 2, cy0 - H * 0.08, H * 0.2, H * 0.24, 'destination-in', 1);
+        lg.save(); lg.globalAlpha = 0.55; lg.drawImage(nB, 0, 0); lg.restore();
+      }
+      // 全体を属性色で統一
       lg.globalCompositeOperation = 'source-atop';
       const cg = lg.createLinearGradient(0, 0, W, W); cg.addColorStop(0, pal[1]); cg.addColorStop(1, pal2[1]);
-      lg.globalAlpha = 0.18; lg.fillStyle = cg; lg.fillRect(0, 0, W, W); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
+      lg.globalAlpha = 0.2; lg.fillStyle = cg; lg.fillRect(0, 0, W, W); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
     } else if (info.kind === 'hold') {
       const left = rng() < 0.5;
       const sg = left ? -1 : 1;
@@ -207,13 +249,31 @@
       if (info.slot === 'head') place(wg, itemC, W / 2, cy0 - H / 2 + H * 0.17, Math.min(bw * 0.7, H * 0.36), 0, false, false);
       else place(wg, itemC, W / 2 - bw * 0.12, cy0 + H * 0.1, H * 0.5, -0.12, false, false);
       lg.save(); lg.shadowColor = 'rgba(0,0,0,.55)'; lg.shadowBlur = 10; lg.shadowOffsetY = 4; lg.drawImage(wc, 0, 0); lg.restore();
-    } else { // dual: 交差させて双剣のように
-      const ang = 0.62;
-      const wc = document.createElement('canvas'); wc.width = wc.height = W; const wg = wc.getContext('2d'); wg.imageSmoothingQuality = 'high';
-      place(wg, baseC, W / 2 - W * 0.05, cy0, H * 0.98, -ang * 0.55, false, false);
-      const wd = document.createElement('canvas'); wd.width = wd.height = W; const dg = wd.getContext('2d'); dg.imageSmoothingQuality = 'high';
-      place(dg, itemC, W / 2 + W * 0.05, cy0, H * 0.98, ang * 0.55, true, false);
-      lg.save(); lg.shadowColor = 'rgba(0,0,0,.55)'; lg.shadowBlur = 12; lg.shadowOffsetY = 5; lg.drawImage(wc, 0, 0); lg.drawImage(wd, 0, 0); lg.restore();
+    } else { // dual: 2つの武器を融合した「オリジナル武器」に作り変える
+      const [nA] = mk(W); place(nA.getContext('2d'), baseC, W / 2, cy0, H * 0.92, 0, false, false);
+      const [nB] = mk(W); place(nB.getContext('2d'), itemC, W / 2, cy0, H * 0.92, 0, false, false);
+      colorMatch(nB, nA, 0.45);
+      const hybrid = (top, bot, flipIt) => {
+        const [o, og] = mk(W), [t] = mk(W);
+        t.getContext('2d').drawImage(top, 0, 0); sideMask(t, W, cy0 - H * 0.12, cy0 + H * 0.12, 'destination-out', true);   // 上半分
+        const [bt] = mk(W); bt.getContext('2d').drawImage(bot, 0, 0); sideMask(bt, W, cy0 - H * 0.12, cy0 + H * 0.12, 'destination-in', true); // 下半分
+        og.drawImage(bt, 0, 0); og.drawImage(t, 0, 0);
+        if (!flipIt) return o;
+        const [f, fg] = mk(W); fg.translate(W, 0); fg.scale(-1, 1); fg.drawImage(o, 0, 0); return f;
+      };
+      const h1 = hybrid(nA, nB, false), h2 = hybrid(nB, nA, true);
+      const twin = info.label !== '双武装';
+      lg.save(); lg.shadowColor = 'rgba(0,0,0,.55)'; lg.shadowBlur = 12; lg.shadowOffsetY = 5;
+      if (twin) {
+        lg.translate(W / 2, cy0); lg.rotate(-0.38); lg.translate(-W / 2 - W * 0.05, -cy0); lg.drawImage(h1, 0, 0);
+        lg.setTransform(1, 0, 0, 1, 0, 0); lg.translate(W / 2, cy0); lg.rotate(0.38); lg.translate(-W / 2 + W * 0.05, -cy0); lg.drawImage(h2, 0, 0);
+      } else { lg.drawImage(h1, 0, 0); }
+      lg.restore();
+      // 融合の閃光(新しい武器が生まれた演出)
+      const fl = lg.createRadialGradient(W / 2, cy0, 4, W / 2, cy0, W * 0.34);
+      fl.addColorStop(0, 'rgba(255,255,255,.3)'); fl.addColorStop(1, 'rgba(255,255,255,0)');
+      lg.globalCompositeOperation = 'lighter'; lg.fillStyle = fl; lg.fillRect(0, 0, W, W); lg.globalCompositeOperation = 'source-over';
+      info.label = info.label + '(融合武器)';
     }
     // 輪郭の発光(属性色) + 足元の影
     const glow = silhouette(layer, pal[0], 10);

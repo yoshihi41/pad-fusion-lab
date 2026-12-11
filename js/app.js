@@ -67,8 +67,8 @@
         const img = el.querySelector('.img');
         if (!img) return;
         img.style.backgroundImage = 'url("' + url + '")';
-        img.style.backgroundSize = '1024% 1024%';
-        img.style.backgroundPosition = (col * 100 / 9.24) + '% ' + (rowi * 100 / 9.24) + '%';
+        img.style.backgroundSize = '1066.667% 1066.667%';
+        img.style.backgroundPosition = ((2 + col * 102) * 100 / 928) + '% ' + ((2 + rowi * 102) * 100 / 928) + '%';
         img.classList.add('ok');
       });
     });
@@ -361,7 +361,7 @@
     const img = await loadSheetImg(String(Math.ceil(id / 100)).padStart(3, '0'));
     if (!img) return null;
     const idx = (id - 1) % 100;
-    return { img, sx: (idx % 10) * 100, sy: Math.floor(idx / 10) * 100 };
+    return { img, sx: (idx % 10) * 102 + 2, sy: Math.floor(idx / 10) * 102 + 2 };
   }
   async function buildFusion(r) {
     const [ia, ib] = await Promise.all([cardIcon(r.parents[0].id), cardIcon(r.parents[1].id)]);
@@ -539,22 +539,28 @@
     h += '</div>';
     h += '<div class="pd-sec"><div class="pd-lab ls">リーダースキル</div>' + (f.leader && f.leader.desc ? '<div class="pd-box"><div class="pd-boxhead"><span class="nm">' + esc(f.leader.name) + '</span></div><p>' + skillHtml(f.leader.desc) + '</p></div>' : '<div class="note" style="margin:0">なし</div>') + '</div>';
     h += '<div class="pd-sec"><div class="pd-lab awk-lab">覚醒スキル<span class="cnt-badge">' + f.awakenings.length + '</span></div><div class="pd-awks">' + f.awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
-    if (f.superAwakenings.length) h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒 / シンクロ覚醒<small>(1つ選択)</small></div><div class="pd-awks sa" role="radiogroup">' +
-      f.superAwakenings.map((id, i) => '<button type="button" class="sa-pick' + (isFinal && i === state.sa ? ' on' : '') + '" data-sa="' + i + '" title="' + esc((AWK[id] || [''])[0]) + '">' + awIcon(id, 'sa') + '</button>').join('') +
-      '<button type="button" class="sa-none' + (isFinal && state.sa < 0 ? ' on' : '') + '" data-sa="-1">なし</button></div>' +
-      '<div class="note" style="margin:4px 0 0">' + (isFinal ? esc(state.sa >= 0 ? (AWK[f.superAwakenings[state.sa]] || [''])[0] : '未選択') : '') + '</div></div>';
-    else h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒 / シンクロ覚醒</div><div class="note" style="margin:0">この形態では解放されません</div></div>';
+    const sync = f.sync || [];
+    if (f.superAwakenings.length || sync.length) {
+      const btn = (kind, id, i) => '<button type="button" class="sa-pick' + (isFinal && state.pick === kind + ':' + i ? ' on' : '') + '" data-pick="' + kind + ':' + i + '" title="' + esc((AWK[id] || [''])[0]) + '">' + awIcon(id, 'sa') + '</button>';
+      h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒 / シンクロ覚醒<small>(どちらか1つ選択)</small></div><div class="pd-awks sa">';
+      if (f.superAwakenings.length) h += '<span class="grp">超覚醒</span>' + f.superAwakenings.map((id, i) => btn('sa', id, i)).join('');
+      if (sync.length) h += '<span class="grp">シンクロ覚醒</span>' + sync.map((id, i) => btn('sync', id, i)).join('');
+      h += '<button type="button" class="sa-none' + (isFinal && !state.pick ? ' on' : '') + '" data-pick="">なし</button></div>';
+      h += '<div class="note" style="margin:4px 0 0" id="pickNote"></div></div>';
+      if (!f.superAwakenings.length) h += '<div class="note" style="margin:6px 0 0">進化キャラは超覚醒がなく、Lv120にもなりません。シンクロ覚醒でステータスが上がります。</div>';
+    } else h += '<div class="pd-sec"><div class="pd-lab sa-lab">超覚醒 / シンクロ覚醒</div><div class="note" style="margin:0">この形態では解放されません</div></div>';
     return h;
   }
   const PLUS_TBL = { 0: [0, 0, 0], 297: [990, 495, 297], 891: [2970, 1485, 891] };
   // 覚醒の強化効果(目安): HP強化/攻撃強化/回復強化/全パラメータ強化
-  const AWB = { 1: [500, 0, 0], 2: [0, 100, 0], 3: [0, 0, 200], 127: [300, 60, 120], 142: [600, 120, 240] };
+  const AWB = { 1: [500, 0, 0], 2: [0, 100, 0], 3: [0, 0, 200], 127: [300, 60, 120], 142: [600, 120, 240], 138: [1500, 300, 150] };
+  const pickedId = (f) => { if (!state.pick) return null; const [k, i] = state.pick.split(':'); return k === 'sa' ? f.superAwakenings[+i] : (f.sync || [])[+i]; };
   function calcStats(r) {
     const s = r.stats, f = r.forms[r.forms.length - 1];
     const base = state.lv === '120' && s.lv120 ? s.lv120 : state.lv === '110' && s.lv110 ? s.lv110 : s.lv99;
     const pl = PLUS_TBL[state.pl] || PLUS_TBL[0], b = [0, 0, 0];
     if (state.bonus) {
-      const ids = f.awakenings.slice(); if (state.sa >= 0 && f.superAwakenings[state.sa] != null) ids.push(f.superAwakenings[state.sa]);
+      const ids = f.awakenings.slice(); const pid = pickedId(f); if (pid != null) ids.push(pid);
       ids.forEach((id) => { const v = AWB[id]; if (v) { b[0] += v[0]; b[1] += v[1]; b[2] += v[2]; } });
     }
     return { hp: base.hp + pl[0] + b[0], atk: base.atk + pl[1] + b[1], rcv: base.rcv + pl[2] + b[2], bonus: b };
@@ -566,7 +572,7 @@
       seg('lv', [['99', 'Lv99'], ['110', 'Lv110', !s.lv110], ['120', 'Lv120', !s.lv120]], state.lv) +
       seg('pl', [['0', '+0'], ['297', '+297'], ['891', '+891']], state.pl) +
       '<label class="chk"><input type="checkbox" data-bonus' + (state.bonus ? ' checked' : '') + '><span>覚醒・超覚醒/シンクロの強化を反映</span></label></div>' +
-      '<div class="pd-st-vals" id="stVals"></div></div>';
+      '<div class="pd-st-vals" id="stVals"></div>' + (s.lv120 ? '' : '<div class="note" style="margin:4px 0 0">進化キャラはLv110/120になりません</div>') + '</div>';
   }
   function renderStats() {
     const r = state.result, el = $('#stVals'); if (!r || !el) return;
@@ -646,7 +652,7 @@
   function show(r, animate) {
     state.result = r; state.tab = r.forms.length - 1;
     state.lv = r.stats.lv120 ? '120' : '99'; state.pl = '297'; state.bonus = false;
-    state.sa = r.forms[r.forms.length - 1].superAwakenings.length ? 0 : -1;
+    { const lf = r.forms[r.forms.length - 1]; state.pick = lf.superAwakenings.length ? 'sa:0' : (lf.sync || []).length ? 'sync:0' : ''; }
     state.aiLoaded = false; state.aiCors = false; state.fusionCanvas = null; aiToken++;
     const stage = $('#stage');
     stage.hidden = false;
@@ -687,9 +693,11 @@
       b.parentNode.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); renderStats();
     }));
     const bo = $('[data-bonus]', stage); if (bo) bo.addEventListener('change', () => { state.bonus = bo.checked; renderStats(); });
-    stage.querySelectorAll('[data-sa]').forEach((b) => b.addEventListener('click', () => {
-      state.sa = +b.dataset.sa;
-      stage.querySelectorAll('[data-sa]').forEach((x) => x.classList.toggle('on', x === b)); renderStats();
+    const upNote = () => { const n = $('#pickNote'); const f = r.forms[r.forms.length - 1]; const id = pickedId(f); if (n) n.textContent = id != null ? ((state.pick.indexOf('sync') === 0 ? 'シンクロ覚醒: ' : '超覚醒: ') + (AWK[id] || [''])[0]) : '未選択'; };
+    upNote();
+    stage.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => {
+      state.pick = b.dataset.pick;
+      stage.querySelectorAll('[data-pick]').forEach((x) => x.classList.toggle('on', x === b)); upNote(); renderStats();
     }));
     stage.querySelectorAll('.mtab').forEach((b) => b.addEventListener('click', () => { settings.mode = b.dataset.mode; saveSettings(); showMode(b.dataset.mode); if (b.dataset.mode === 'ai' && !state.aiLoaded && !state.aiTried) { state.aiTried = true; startAi(r); } }));
   }

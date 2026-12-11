@@ -416,3 +416,6 @@ a { color: #ffd98a; }
 .tab { background: #2a1a0c; border-color: #8a6a2c; }
 .toast { background: #2a1a0c; border: 2px solid #c9902a; }
 .pd .bdg.gold { background: linear-gradient(180deg, #ffe27a, var(--gold-2)); color: #4a2a00; border-color: #8a5a00; } .pd .bdg.pink { background: linear-gradient(180deg, #ff9ac9, #d6358b); border-color: #8a1d58; } .pd .bdg.green { background: linear-gradient(180deg, #7be58f, #1f9a3d); border-color: #0e6325; }
+.pd-awks .grp { align-self: center; font-size: 11px; font-weight: 900; color: #ffd54a; margin: 0 2px 0 6px; }
+.pd-awks .grp:first-child { margin-left: 0; }
+.bk-head, .bk-tools, .bk-bar { background: linear-gradient(180deg, #3a2612, #22140a) !important; }
