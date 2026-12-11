@@ -365,10 +365,16 @@
   }
   // 全身(キャラ全体)画像: ①ユーザーが読み込んだ画像 ②設定のURLテンプレート の順に探し、無ければアイコンで代替
   if (/cloudfront\.net/.test(settings.artUrl || '')) settings.artUrl = 'https://padmdb.rainbowsite.net/monsterImage4tc.cgi/{id}';
+  const LOCAL_ART = new Set(window.PAD_ART_IDS || []);
   const userArt = {}, artCache = {}, artState = {};
   function loadImg(url, cors) { return new Promise((res) => { const i = new Image(); if (cors) i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; }); }
   async function loadArt(id) {
     if (userArt[id]) return userArt[id];
+    // リポジトリ内に保存した全身画像(art/{No}.webp)を最優先。同一サイトなのでCORSの問題がない
+    if (LOCAL_ART.has(id)) {
+      if (!('L' + id in artCache)) artCache['L' + id] = loadImg('art/' + id + '.webp', true).then((im) => { artState[id] = im ? 'ok' : 'none'; return im; });
+      const im = await artCache['L' + id]; if (im) return im;
+    }
     const t = (settings.artUrl || '').trim(); if (!t) return null;
     if (!(id in artCache)) {
       const url = t.replace('{id5}', String(id).padStart(5, '0')).replace('{id}', String(id));
