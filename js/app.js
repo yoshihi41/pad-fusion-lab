@@ -91,7 +91,7 @@
 
   // ---------- settings (AI画像) ----------
   const SKEY = 'padfusion.settings.v1';
-  const settings = Object.assign({ mode: 'fusion', provider: 'pollinations', openaiKey: '', geminiKey: '', geminiModel: 'gemini-2.5-flash-image', dailyLimit: 10, artUrl: 'https://d1kpnpud0qoyxf.cloudfront.net/media/portraits/{id5}.png' }, store.get(SKEY, {}));
+  const settings = Object.assign({ mode: 'fusion', provider: 'pollinations', openaiKey: '', geminiKey: '', geminiModel: 'gemini-2.5-flash-image', dailyLimit: 10, artUrl: 'https://padmdb.rainbowsite.net/monsterImage4tc.cgi/{id}' }, store.get(SKEY, {}));
   const saveSettings = () => store.set(SKEY, settings);
 
   // ---------- pickers ----------
@@ -364,12 +364,21 @@
     return { img, sx: (idx % 10) * 102 + 2, sy: Math.floor(idx / 10) * 102 + 2 };
   }
   // 全身(キャラ全体)画像: ①ユーザーが読み込んだ画像 ②設定のURLテンプレート の順に探し、無ければアイコンで代替
-  const userArt = {}, artCache = {};
+  if (/cloudfront\.net/.test(settings.artUrl || '')) settings.artUrl = 'https://padmdb.rainbowsite.net/monsterImage4tc.cgi/{id}';
+  const userArt = {}, artCache = {}, artState = {};
   function loadImg(url, cors) { return new Promise((res) => { const i = new Image(); if (cors) i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; }); }
   async function loadArt(id) {
     if (userArt[id]) return userArt[id];
     const t = (settings.artUrl || '').trim(); if (!t) return null;
-    if (!(id in artCache)) artCache[id] = loadImg(t.replace('{id5}', String(id).padStart(5, '0')).replace('{id}', String(id)), true).then((im) => (im && im.naturalWidth > 100 ? im : null));
+    if (!(id in artCache)) {
+      const url = t.replace('{id5}', String(id).padStart(5, '0')).replace('{id}', String(id));
+      artCache[id] = loadImg(url, true).then(async (im) => {
+        if (im && im.naturalWidth > 100) { artState[id] = 'ok'; return im; }
+        // CORS不許可でも表示だけはできるか確認(合成には使えない)
+        const raw = await loadImg(url, false);
+        artState[id] = raw ? 'cors' : 'none'; return null;
+      });
+    }
     return artCache[id];
   }
   async function buildFusion(r) {
@@ -377,7 +386,7 @@
     const mk = async (p) => {
       const art = await loadArt(p.id), row = byId.get(p.id);
       let cut;
-      if (art) { try { cut = PadFusion.segment(art, 0, 0, art.naturalWidth, art.naturalHeight); used.push('全身'); } catch (e) { cut = null; } }
+      if (art) { try { cut = PadFusion.segment(art, 0, 0, art.naturalWidth, art.naturalHeight); if (cut.ok) used.push('全身'); else { cut = null; artState[p.id] = 'bad'; } } catch (e) { cut = null; artState[p.id] = 'bad'; } }
       if (!cut) { const ic = await cardIcon(p.id); if (!ic) return null; cut = PadFusion.segment(ic.img, ic.sx, ic.sy); used.push('アイコン'); }
       return { cut, name: p.name + ' ' + (row[2] || ''), weapon: !!(row[15] & 8) };
     };
@@ -395,7 +404,9 @@
       state.fusionCanvas = c;
       const slot = $('.pd-art .fusion'); if (slot) { slot.innerHTML = ''; slot.appendChild(c); }
       const kb = $('.pd-kind'); if (kb) { kb.textContent = '合成: ' + c.dataset.label; kb.hidden = false; }
-      const nt = $('.pd-artnote'); if (nt) { const [a, b] = c.dataset.src.split('/'); nt.textContent = '素材画像: A=' + a + ' / B=' + b + (a === '全身' && b === '全身' ? '' : '(全身画像を読み込むと精度が上がります)'); }
+      const why = (p) => (userArt[p.id] ? '読込画像' : artState[p.id] === 'ok' ? '全身画像' : artState[p.id] === 'bad' ? '全身絵として切り抜けず(アイコン使用)' : artState[p.id] === 'cors' ? '取得先が読み込み不許可(アイコン使用)' : '取得できず(アイコン使用)');
+      const nt0 = $('.pd-artnote'); if (nt0) nt0.dataset.detail = r.parents.map((p, i) => 'AB'[i] + ': ' + why(p)).join(' / ');
+      const nt = $('.pd-artnote'); if (nt) { const [a, b] = c.dataset.src.split('/'); nt.textContent = '素材画像 ' + nt.dataset.detail; }
       showMode(state.mode);
     });
   }
@@ -530,7 +541,7 @@
       '<label class="opt"><input type="radio" name="stProv" value="openai"> OpenAI(自分のAPIキー / gpt-image-1)</label>' +
       '<div class="subset" data-for="openai"><input type="password" id="stOKey" class="search" placeholder="OpenAI APIキー (sk-...)" autocomplete="off">' +
       '<p class="note">※ クレジットが残っていないと生成できません。</p></div>' +
-      '<hr><label class="opt">全身画像のURL(任意) <input type="text" id="stArt" class="search" placeholder="例: https://example.com/{id5}.png"></label><p class="note">{id} {id5}(5桁)を図鑑Noに置換します。CORS許可がある画像のみ使えます。読み込めない場合は図鑑アイコンで合成します。</p><hr>' +
+      '<hr><label class="opt">全身画像のURL(任意) <input type="text" id="stArt" class="search" placeholder="例: https://padmdb.rainbowsite.net/monsterImage4tc.cgi/{id}"></label><p class="note">{id} {id5}(5桁)を図鑑Noに置換します。CORS許可がある画像のみ使えます。読み込めない場合は図鑑アイコンで合成します。</p><hr>' +
       '<label class="opt">1日の生成上限 <input type="number" id="stLimit" min="0" max="200" class="search num"> 枚(0=無制限)</label>' +
       '<p class="note" id="stUsage"></p>' +
       '<p class="note">APIキーはこのブラウザの中にだけ保存され、開発者のサーバーには送られません(サーバー自体がありません)。共用PCでは入力しないでください。</p>' +
