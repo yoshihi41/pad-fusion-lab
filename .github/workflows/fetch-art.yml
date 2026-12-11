@@ -1,0 +1,54 @@
+name: Fetch art (manual)
+
+# 全身画像を取得して art/ に保存し、リポジトリにコミットします(手動実行のみ)。
+# GitHub の「Actions」タブ → 「Fetch art (manual)」→「Run workflow」で、取得する範囲を指定してください。
+# 取得元サイトの利用規約と画像の権利は、実行する方が確認してください。
+
+on:
+  workflow_dispatch:
+    inputs:
+      recent:
+        description: "最新から何体取得するか (例: 30)。0なら下のIDを使う"
+        default: "30"
+      ids:
+        description: "図鑑Noをスペース区切りで指定 (例: 14466 14461)。recent が 0 のとき使用"
+        default: ""
+      delay:
+        description: "取得間隔(秒)"
+        default: "1.5"
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: 全身画像を取得
+        run: |
+          if [ "${{ inputs.recent }}" != "0" ]; then
+            python tools/fetch_art.py --recent "${{ inputs.recent }}" --delay "${{ inputs.delay }}"
+          else
+            python tools/fetch_art.py --ids ${{ inputs.ids }} --delay "${{ inputs.delay }}"
+          fi
+          ls art | wc -l
+      - name: コミット
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add art data/art_ids.js
+          if git diff --cached --quiet; then echo "追加なし(取得できた画像がありません)"; else
+            git commit -m "全身画像を追加"
+            git pull --rebase origin main
+            git push
+            gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
