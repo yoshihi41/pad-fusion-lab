@@ -34,23 +34,39 @@
   };
 
   // ---------- icons (外部CDNのアイコンシート。読み込めなければ属性色のプレースホルダー) ----------
+  // 新キャラのアイコンが古いCDNキャッシュで欠けることがあるので、GitHub本体を優先し、該当セルが空なら別のソースを試す
   const SHEET_URLS = [
-    (n) => 'https://cdn.jsdelivr.net/gh/Mapaler/PADDashFormation@master/images/cards_ja/CARDS_' + n + '.PNG',
     (n) => 'https://raw.githubusercontent.com/Mapaler/PADDashFormation/master/images/cards_ja/CARDS_' + n + '.PNG',
+    (n) => 'https://cdn.jsdelivr.net/gh/Mapaler/PADDashFormation@master/images/cards_ja/CARDS_' + n + '.PNG',
   ];
-  const sheetOk = {};
-  function loadSheet(n, cb) {
-    if (sheetOk[n] !== undefined) { if (sheetOk[n]) cb(sheetOk[n]); return; }
-    let i = 0;
-    const next = () => {
-      if (i >= SHEET_URLS.length) { sheetOk[n] = false; return; }
-      const url = SHEET_URLS[i++](n);
-      const img = new Image();
-      img.onload = () => { sheetOk[n] = url; cb(url); };
-      img.onerror = next;
-      img.src = url;
-    };
-    next();
+  const sheetCache = {};
+  function sheetImg(n, k) {
+    const key = n + '|' + k;
+    if (!sheetCache[key]) sheetCache[key] = new Promise((res) => {
+      if (k >= SHEET_URLS.length) { res(null); return; }
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      img.onload = () => res(img); img.onerror = () => res(null); img.src = SHEET_URLS[k](n);
+    });
+    return sheetCache[key];
+  }
+  function cellFilled(img, col, rowi) {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 16;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 2 + col * 102, 2 + rowi * 102, 96, 96, 0, 0, 16, 16);
+      const d = g.getImageData(0, 0, 16, 16).data; let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++;
+      return n > 20;
+    } catch (e) { return true; }
+  }
+  const findCache = {};
+  function findSheet(id) {
+    if (!findCache[id]) findCache[id] = (async () => {
+      const n = String(Math.ceil(id / 100)).padStart(3, '0'), idx = (id - 1) % 100, col = idx % 10, rowi = Math.floor(idx / 10);
+      for (let k = 0; k < SHEET_URLS.length; k++) { const img = await sheetImg(n, k); if (img && cellFilled(img, col, rowi)) return img; }
+      return null;
+    })();
+    return findCache[id];
   }
   function iconHtml(row, cls) {
     const id = row[0];
@@ -61,12 +77,11 @@
   function hydrateIcons(root) {
     root.querySelectorAll('[data-icon]').forEach((el) => {
       const id = +el.dataset.icon;
-      const sheet = String(Math.ceil(id / 100)).padStart(3, '0');
       const idx = (id - 1) % 100, col = idx % 10, rowi = Math.floor(idx / 10);
-      loadSheet(sheet, (url) => {
+      findSheet(id).then((sheet) => {
         const img = el.querySelector('.img');
-        if (!img) return;
-        img.style.backgroundImage = 'url("' + url + '")';
+        if (!img || !sheet) return;
+        img.style.backgroundImage = 'url("' + sheet.src + '")';
         img.style.backgroundSize = '1066.667% 1066.667%';
         img.style.backgroundPosition = ((2 + col * 102) * 100 / 928) + '% ' + ((2 + rowi * 102) * 100 / 928) + '%';
         img.classList.add('ok');
@@ -342,23 +357,8 @@
   const latIcon = (id, w) => '<span class="lt w' + (w || 1) + '"><b style="--i:' + id + '"></b></span>';
 
   // ---------- 合成① 図鑑フュージョン (図鑑のアイコン画像をブラウザ内で合成。無料・即時) ----------
-  const sheetImgs = {};
-  function loadSheetImg(n) {
-    if (!sheetImgs[n]) {
-      sheetImgs[n] = new Promise((res) => {
-        let i = 0;
-        const next = () => {
-          if (i >= SHEET_URLS.length) { res(null); return; }
-          const img = new Image(); img.crossOrigin = 'anonymous';
-          img.onload = () => res(img); img.onerror = next; img.src = SHEET_URLS[i++](n);
-        };
-        next();
-      });
-    }
-    return sheetImgs[n];
-  }
   async function cardIcon(id) {
-    const img = await loadSheetImg(String(Math.ceil(id / 100)).padStart(3, '0'));
+    const img = await findSheet(id);
     if (!img) return null;
     const idx = (id - 1) % 100;
     return { img, sx: (idx % 10) * 102 + 2, sy: Math.floor(idx / 10) * 102 + 2 };
@@ -627,7 +627,8 @@
       '<div class="ai-status" hidden></div><div class="rank r-' + r.rank + '">' + r.rank + '</div></div>' +
       '<div class="pd-awcol">' + r.forms[r.forms.length - 1].awakenings.map((id) => awIcon(id)).join('') + '</div></div>';
     h += '<div class="pd-modes" role="tablist"><button type="button" class="mtab" data-mode="fusion">① 図鑑フュージョン</button><button type="button" class="mtab" data-mode="ai">② AI創造(β)</button></div>';
-    h += '<div class="pd-artsrc"><div class="pd-artnote note">素材画像を読み込み中…</div><div class="pd-upl">' + [0, 1].map((i) => '<label class="btn btn-sub sm"><input type="file" accept="image/*" data-art="' + i + '" hidden>📁 ' + 'AB'[i] + 'の全身画像</label>').join('') + '<button type="button" class="btn btn-sub sm" data-act="artclear">解除</button></div></div>';
+    h += '<div class="pd-artsrc"><div class="pd-artnote note">素材画像を読み込み中…</div><div class="pd-upl">' + [0, 1].map((i) => '<label class="btn btn-sub sm"><input type="file" accept="image/*" data-art="' + i + '" hidden>📁 ' + 'AB'[i] + 'の全身画像</label>').join('') + '<button type="button" class="btn btn-sub sm" data-act="artclear">解除</button></div>' +
+      '<div class="pd-upl"><input type="url" class="search" data-arturl placeholder="全身画像のURLを貼り付け(wikiなど)" style="flex:1;min-width:0"><select data-arturl-who class="chip"><option value="0">A</option><option value="1">B</option></select><button type="button" class="btn btn-sub sm" data-act="arturl">読込</button></div></div>';
     h += '<div class="pd-aicta" hidden><p>AIがこの属性・タイプの<b>オリジナル</b>モンスターを描き下ろします。</p><button type="button" class="btn btn-pink" data-act="ai">🎨 AIで創造する</button><p class="note" style="margin:6px 0 0"></p></div>';
     h += '<div class="pd-badges"><span class="bdg gold">★' + r.rarity + '</span><span class="bdg">コスト ' + r.cost + '</span><span class="bdg pink pd-kind" hidden></span><span class="bdg ' + (r.evolves ? 'pink' : 'green') + '">' + (r.evolves ? '進化あり' : '非進化') + '</span>' + (r.evolving ? '<span class="bdg pink">スキル進化</span>' : '') + '</div>';
     h += '<div class="lineage">' + esc(E.coreName(A.name)) + '(No.' + A.id + ') × ' + esc(E.coreName(B.name)) + '(No.' + B.id + ')　パターン ' + (r.variant + 1) + '</div>';
@@ -751,6 +752,12 @@
     } else if (a === 'link') {
       const u = shareUrl(r);
       if (!u) toast('公開URLで開いたときに使えます'); else copy(u, 'リンクをコピーしました');
+    } else if (a === 'arturl') {
+      const inp = $('[data-arturl]'), who = $('[data-arturl-who]'); const u = inp && inp.value.trim(); if (!u) return;
+      loadImg(u, true).then((im) => {
+        if (!im) { toast('読み込めませんでした(画像のURLか、他サイトからの読み込み許可が必要です)'); return; }
+        userArt[r.parents[+who.value].id] = im; toast('全身画像を設定しました'); runFusion(r);
+      });
     } else if (a === 'artclear') { r.parents.forEach((p) => { delete userArt[p.id]; }); runFusion(r); } else if (a === 'png') savePng(r);
   }
   function copy(text, msg) {
