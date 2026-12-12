@@ -103,8 +103,27 @@
     const el = $('#pick' + side);
     el.innerHTML =
       '<h2><span class="tag">' + (side === 'A' ? 'ベース' : '素材') + '</span>' + (side === 'A' ? '1体目のキャラ' : '2体目のキャラ') + '</h2>' +
+      '<div class="ta"><input type="search" class="search ta-in" placeholder="名前・Noで検索して選ぶ" autocomplete="off"><div class="ta-list" hidden></div></div>' +
       '<div class="slot" data-slot role="button" tabindex="0" aria-label="図鑑を開く"></div>' +
-      '<button type="button" class="btn btn-sub open-book">📖 図鑑から選ぶ</button>';
+      '<div class="subrow"><button type="button" class="btn btn-sub open-book">📖 図鑑から選ぶ</button><button type="button" class="btn btn-sub rnd-one">🎲 ランダム</button></div>';
+    const inp = $('.ta-in', el), list = $('.ta-list', el);
+    let tt;
+    inp.addEventListener('input', () => {
+      clearTimeout(tt); tt = setTimeout(() => {
+        const q = norm(inp.value.trim());
+        if (!q) { list.hidden = true; return; }
+        const hit = [];
+        for (let i = ROWS.length - 1; i >= 0 && hit.length < 8; i--) if (!isMaterial(ROWS[i]) && normAt(i).indexOf(q) >= 0) hit.push(ROWS[i]);
+        list.innerHTML = hit.length ? hit.map((r) => '<button type="button" data-id="' + r[0] + '">' + iconHtml(r, 'sm') + '<span>' + esc(r[1]) + '<i> No.' + r[0] + '</i></span></button>').join('') : '<div class="ta-none">該当なし</div>';
+        list.hidden = false; hydrateIcons(list);
+      }, 120);
+    });
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-id]'); if (!b) return;
+      select(side, byId.get(+b.dataset.id)); inp.value = ''; list.hidden = true;
+    });
+    document.addEventListener('click', (e) => { if (!el.contains(e.target)) list.hidden = true; });
+    $('.rnd-one', el).addEventListener('click', () => select(side, randomRow()));
     pickers[side] = { el };
     $('.open-book', el).addEventListener('click', () => openBook(side));
     const slot = $('[data-slot]', el);
@@ -129,12 +148,16 @@
   function select(side, row) {
     state[side] = row;
     renderSlot(side); updateReady();
+    // ポケモン合成サイトのように、2体そろったら自動で合成
+    if (state.A && state.B && !autoOff) { state.variant = 0; fuse(!$('#stage').hidden ? false : true, 0); }
   }
+  let autoOff = false;
+  const randomRow = () => { const ok = ROWS.filter((r) => r[9] >= 5 && !(E.MATERIAL_TYPES.has(r[6]) && r[7] < 0)); return ok[Math.floor(Math.random() * ok.length)]; };
   function updateReady() {
     const ready = !!(state.A && state.B);
     const btn = $('#btnFuse');
     btn.disabled = !ready; btn.classList.toggle('ready', ready);
-    $('#hint').textContent = ready ? '準備OK！「合成！」を押してください(ベース=主属性、素材=副属性になります)' : 'キャラを2体選んでください(下のボタンか枠をタップで図鑑が開きます)';
+    $('#hint').textContent = ready ? '2体そろいました。どちらかを選び直すと自動で合成し直します(ベース=主属性、素材=副属性)' : 'キャラを2体選ぶと自動で合成します(検索・図鑑・ランダムどれでもOK)';
   }
 
   // ---------- 図鑑 (モンスターBOOK) ----------
@@ -922,7 +945,7 @@
     el.querySelectorAll('.hist').forEach((b) => b.addEventListener('click', () => {
       const x = h[+b.dataset.i]; const A = byId.get(x.a), B = byId.get(x.b);
       if (!A || !B) return;
-      select('A', A); select('B', B); state.variant = x.v; fuse(false, x.v);
+      autoOff = true; select('A', A); select('B', B); autoOff = false; state.variant = x.v; fuse(false, x.v);
       $('#stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }));
   }
@@ -930,7 +953,7 @@
   function randomPair() {
     const ok = ROWS.filter((r) => r[9] >= 5 && !(E.MATERIAL_TYPES.has(r[6]) && r[7] < 0));
     const pick = () => ok[Math.floor(Math.random() * ok.length)];
-    select('A', pick()); select('B', pick());
+    autoOff = true; select('A', pick()); select('B', pick()); autoOff = false;
     state.variant = 0; fuse(true, 0);
   }
 
@@ -961,7 +984,7 @@
     if (note && META.generatedAt) note.textContent = 'データ更新日: ' + META.generatedAt + ' / 収録 ' + fmt(META.total) + '体 / 最新No.' + META.latestId;
     const q = new URLSearchParams(location.search);
     const a = byId.get(+q.get('a')), b = byId.get(+q.get('b'));
-    if (a && b) { select('A', a); select('B', b); state.variant = +q.get('v') || 0; fuse(false, state.variant); }
+    if (a && b) { autoOff = true; select('A', a); select('B', b); autoOff = false; state.variant = +q.get('v') || 0; fuse(false, state.variant); }
   }
   init();
 })();

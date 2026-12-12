@@ -451,3 +451,13 @@ html.sp-awoken .pd-awcol .aw { background-size: 90px auto; background-position: 
 .pd-artsrc .note { margin: 0 0 6px; font-size: 11px; text-align: center; }
 .pd-upl { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 .btn.sm { padding: 5px 10px; font-size: 12px; cursor: pointer; }
+
+/* v5: ポケモン合成サイト風 — 検索しながら選ぶ・自動合成 */
+.ta { position: relative; margin-bottom: 10px; }
+.ta-in { width: 100%; box-sizing: border-box; }
+.ta-list { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; margin-top: 4px; background: #2a1a0c; border: 2px solid #c9902a; border-radius: 12px; box-shadow: 0 12px 28px rgba(0,0,0,.6); max-height: 340px; overflow: auto; }
+.ta-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; background: none; border: 0; border-bottom: 1px solid rgba(255,255,255,.08); color: #fff; font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.ta-list button:hover { background: rgba(255,213,74,.18); }
+.ta-list button i { color: var(--muted); font-style: normal; font-size: 12px; font-weight: 500; }
+.ta-none { padding: 10px; color: var(--muted); }
+.picker .subrow { justify-content: flex-start; }
