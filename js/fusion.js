@@ -335,41 +335,6 @@
     return n ? sx / n : W / 2;
   }
   // ---- 手続き的な装飾(タイプから: 翼/光輪/角/歯車/斬撃) ----
-  function feather(g, len, w, c1, c2) {
-    const gr = g.createLinearGradient(0, 0, len, 0); gr.addColorStop(0, c1); gr.addColorStop(1, c2);
-    g.fillStyle = gr; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(len * 0.5, -w, len, 0); g.quadraticCurveTo(len * 0.5, w * 0.7, 0, 0); g.fill();
-  }
-  function wings(g, cx, cy, size, pal, bat) {
-    [-1, 1].forEach((dir) => {
-      for (let i = 0; i < 8; i++) {
-        g.save(); g.translate(cx + dir * size * 0.08, cy); g.scale(dir, 1);
-        g.rotate(-1.15 + i * 0.22); const len = size * (1.05 - i * 0.06);
-        if (bat) { g.strokeStyle = pal[2]; g.lineWidth = 4; g.beginPath(); g.moveTo(0, 0); g.lineTo(len, 0); g.stroke(); } else feather(g, len, size * 0.1, pal[0], pal[1]);
-        g.restore();
-      }
-      if (bat) { g.save(); g.translate(cx, cy); g.scale(dir, 1); g.fillStyle = pal[1]; g.strokeStyle = pal[0]; g.lineWidth = 3; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(size * 0.08, 0); for (let i = 0; i < 8; i++) { const a = -1.15 + i * 0.22; g.lineTo(Math.cos(a) * size * (1.05 - i * 0.06) * 0.98 + size * 0.08, Math.sin(a) * size * (1.05 - i * 0.06) * 0.98); } g.closePath(); g.fill(); g.stroke(); g.restore(); }
-    });
-  }
-  function embellish(g, W, types, pal, rng, top, cy0, H) {
-    const has = (t) => types.indexOf(t) >= 0, cx = W / 2;
-    g.save(); g.globalAlpha = 0.7;
-    if (has(5) || has(3)) { wings(g, cx, cy0 - H * 0.08, H * 0.5, ['#ffffff', pal[0]], false); }
-    else if (has(7)) { wings(g, cx, cy0 - H * 0.05, H * 0.46, pal, true); }
-    else if (has(4)) { wings(g, cx, cy0 - H * 0.02, H * 0.46, [pal[0], pal[1]], false); }
-    if (has(8)) { for (let i = 0; i < 2; i++) { const r = H * (0.34 - i * 0.1), x = cx + (i ? 1 : -1) * H * 0.26; g.strokeStyle = pal[0]; g.globalAlpha = 0.55; g.lineWidth = 7; g.beginPath(); g.arc(x, cy0 - H * 0.1, r, 0, 7); g.stroke(); g.setLineDash([12, 10]); g.lineWidth = 14; g.beginPath(); g.arc(x, cy0 - H * 0.1, r + 10, 0, 7); g.stroke(); g.setLineDash([]); } }
-    g.restore();
-    g.save(); g.globalCompositeOperation = 'lighter';
-    if (has(6)) { for (let i = 0; i < 3; i++) { const y = cy0 - H * 0.3 + i * H * 0.22; const gr = g.createLinearGradient(cx - H * 0.5, y, cx + H * 0.5, y - H * 0.25); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.strokeStyle = gr; g.lineWidth = 3 + i * 2; g.beginPath(); g.moveTo(cx - H * 0.55, y + H * 0.05); g.lineTo(cx + H * 0.55, y - H * 0.28); g.stroke(); } }
-    if (has(2)) { g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 6; g.beginPath(); g.ellipse(cx, cy0 - H * 0.05, H * 0.46, H * 0.5, 0, 0, 7); g.stroke(); }
-    g.restore();
-    return { halo: has(5) || has(3), horns: has(7) || has(4) };
-  }
-  function frontDeco(g, W, info, pal, top, cy0, H) {
-    g.save();
-    if (info.halo) { g.strokeStyle = 'rgba(255,236,150,.95)'; g.lineWidth = 7; g.shadowColor = '#ffe27a'; g.shadowBlur = 18; g.beginPath(); g.ellipse(W / 2, top + H * 0.02, H * 0.2, H * 0.055, 0, 0, 7); g.stroke(); }
-    if (info.horns) { [-1, 1].forEach((d) => { const x = W / 2; g.fillStyle = pal[1]; g.strokeStyle = pal[0]; g.lineWidth = 3; g.beginPath(); g.moveTo(x + d * H * 0.08, top + H * 0.14); g.quadraticCurveTo(x + d * H * 0.16, top + H * 0.06, x + d * H * 0.22, top - H * 0.02); g.quadraticCurveTo(x + d * H * 0.26, top + H * 0.08, x + d * H * 0.2, top + H * 0.18); g.closePath(); g.fill(); g.stroke(); }); }
-    g.restore();
-  }
 
   function backdrop(g, W, pal) {
     const bg = g.createRadialGradient(W / 2, W * 0.55, 20, W / 2, W * 0.55, W * 0.8);
@@ -403,7 +368,6 @@
     const lg = layer.getContext('2d'); lg.imageSmoothingQuality = 'high';
     const H = W * 0.78, cy0 = W * 0.52;
     const isCard = !!(baseC.card || itemC.card);
-    const deco = isCard ? {} : embellish(g, W, opts.types || [], pal, rng, W * 0.14, cy0, H);
     const topY = cy0 - H / 2;
     if (info.kind === 'chimera') {
       const flip = rng() < 0.5 && !(baseC.card && itemC.card), k = NB / W;
@@ -468,19 +432,10 @@
       info.label = info.label + '(融合武器)';
     }
     // 輪郭の発光(属性色) + 足元の影
-    const glow = silhouette(layer, pal[0], 10);
-    g.save(); g.globalAlpha = isCard ? 0.25 : 0.85; g.globalCompositeOperation = 'lighter'; g.drawImage(glow, 0, 0); g.restore();
     const sh = g.createRadialGradient(W / 2, W * 0.86, 5, W / 2, W * 0.86, W * 0.3);
     sh.addColorStop(0, 'rgba(0,0,0,.55)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
     g.save(); g.translate(0, W * 0.86); g.scale(1, 0.22); g.translate(0, -W * 0.86); g.fillStyle = sh; g.beginPath(); g.arc(W / 2, W * 0.86, W * 0.3, 0, 7); g.fill(); g.restore();
     g.drawImage(layer, 0, 0);
-    if (info.kind !== 'dual') frontDeco(g, W, deco, pal, topY, cy0, H);
-    // キラキラ
-    for (let i = 0; i < 14; i++) {
-      const x = 16 + rng() * (W - 32), y = 16 + rng() * (W * 0.8), z = 1.5 + rng() * 4;
-      g.fillStyle = 'rgba(255,255,255,' + (0.35 + rng() * 0.5).toFixed(2) + ')';
-      g.beginPath(); g.moveTo(x, y - z * 2); g.lineTo(x + z * .6, y - z * .6); g.lineTo(x + z * 2, y); g.lineTo(x + z * .6, y + z * .6); g.lineTo(x, y + z * 2); g.lineTo(x - z * .6, y + z * .6); g.lineTo(x - z * 2, y); g.lineTo(x - z * .6, y - z * .6); g.fill();
-    }
     return { canvas: out, kind: info.kind, label: info.label };
   }
 
