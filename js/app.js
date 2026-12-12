@@ -365,6 +365,8 @@
   }
   // 全身(キャラ全体)画像: ①ユーザーが読み込んだ画像 ②設定のURLテンプレート の順に探し、無ければアイコンで代替
   if (/cloudfront\.net/.test(settings.artUrl || '')) settings.artUrl = 'https://padmdb.rainbowsite.net/monsterImage4tc.cgi/{id}';
+  let bgP = null;
+  const cardBg = () => (bgP || (bgP = loadImg('art/_bg.png', true)));
   const LOCAL_ART = new Set(window.PAD_ART_IDS || []);
   const userArt = {}, artCache = {}, artState = {};
   function loadImg(url, cors) { return new Promise((res) => { const i = new Image(); if (cors) i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; }); }
@@ -392,7 +394,7 @@
     const mk = async (p) => {
       const art = await loadArt(p.id), row = byId.get(p.id);
       let cut;
-      if (art) { try { cut = PadFusion.segment(art, 0, 0, art.naturalWidth, art.naturalHeight); if (cut.ok) used.push('全身'); else { cut = null; artState[p.id] = 'bad'; } } catch (e) { cut = null; artState[p.id] = 'bad'; } }
+      if (art) { try { const bg = art.naturalWidth / art.naturalHeight > 1.7 && art.naturalWidth / art.naturalHeight < 2.1 ? await cardBg() : null; cut = bg ? PadFusion.segmentCard(art, bg) : PadFusion.segment(art, 0, 0, art.naturalWidth, art.naturalHeight); if (cut.ok) used.push('全身'); else { cut = null; artState[p.id] = 'bad'; } } catch (e) { cut = null; artState[p.id] = 'bad'; } }
       if (!cut) { const ic = await cardIcon(p.id); if (!ic) return null; cut = PadFusion.segment(ic.img, ic.sx, ic.sy); used.push('アイコン'); }
       return { cut, name: p.name + ' ' + (row[2] || ''), weapon: !!(row[15] & 8) };
     };

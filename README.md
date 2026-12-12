@@ -42,3 +42,6 @@ HTML/CSS/JavaScript だけで動くので、ブラウザで開くだけで誰で
 
 ## 全身画像をリポジトリに保存する
 手元のPCで `pip install pillow` のあと `python tools/fetch_art.py --recent 300` を実行すると、`art/{図鑑No}.webp` と `data/art_ids.js` が作られます。コミット&プッシュすると、アプリはそれらを最優先で使います(無い分は図鑑アイコンで合成)。全キャラ分は数時間かかり、容量も大きいので、まず最新キャラから始めるのがおすすめです。
+
+### キャラの切り抜きについて
+全身画像(800x420のゲーム画面風カード)は背景が共通なので、`tools/make_bg.py` が複数枚から共通の背景(`art/_bg.png`)を推定し、アプリはその背景との差分でキャラを切り抜きます。画像が増えるほど背景がきれいになるため、取得が終わったら Actions の「Fetch art (manual)」を `bg_only = true` で実行(または `python tools/make_bg.py`)して背景を作り直してください。

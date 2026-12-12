@@ -67,7 +67,7 @@ def main():
         time.sleep(a.delay)
     print("done ok=%d ng=%d" % (ok, ng))
     # アプリが参照する保存済みID一覧
-    have = sorted(int(p.stem) for p in out.glob("*.webp"))
+    have = sorted(int(p.stem) for p in out.glob("*.webp") if p.stem.isdigit())
     (base / "data").mkdir(exist_ok=True)
     (base / "data" / "art_ids.js").write_text("window.PAD_ART_IDS=" + json.dumps(have) + ";\n", encoding="utf-8")
 

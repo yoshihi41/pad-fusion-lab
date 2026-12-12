@@ -91,6 +91,61 @@
     return { c: out, bx: x0, by: y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, ok, full: sw > 150 || hasAlpha };
   }
 
+
+  // ---- ゲーム画面風カード(800x420)用: 共通の背景(art/_bg.png)との差分でキャラを切り抜く ----
+  const CARD_ROI = { x: 118, w: 572, h: 420 };   // 左のタイプ/アイコン列と右の覚醒列を除いた、キャラ絵の領域(800x420基準)
+  function segmentCard(img, bg) {
+    const sc = img.naturalWidth / 800;
+    const sx = Math.round(CARD_ROI.x * sc), sw = Math.round(CARD_ROI.w * sc), sh = Math.round(CARD_ROI.h * sc);
+    const get = (im) => { const c = document.createElement('canvas'); c.width = sw; c.height = sh; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, sx, 0, sw, sh, 0, 0, sw, sh); return [c, g.getImageData(0, 0, sw, sh).data]; };
+    const [cv, d] = get(img);
+    const bc = document.createElement('canvas'); bc.width = sw; bc.height = sh; const bg2 = bc.getContext('2d', { willReadFrequently: true });
+    bg2.drawImage(bg, CARD_ROI.x * bg.naturalWidth / 800, 0, CARD_ROI.w * bg.naturalWidth / 800, CARD_ROI.h * bg.naturalHeight / 420, 0, 0, sw, sh);
+    const b = bg2.getImageData(0, 0, sw, sh).data;
+    const w = sw, h = sh, N = w * h;
+    const soft = new Float32Array(N), bin = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const k = i * 4, df = Math.abs(d[k] - b[k]) + Math.abs(d[k + 1] - b[k + 1]) + Math.abs(d[k + 2] - b[k + 2]);
+      const t = Math.max(0, Math.min(1, (df - 40) / 90)); soft[i] = t * t * (3 - 2 * t); bin[i] = df > 60 ? 1 : 0;
+    }
+    // 連結成分: 小さなノイズを除去
+    const lab = new Int32Array(N), sizes = [0]; let L = 0;
+    for (let s0 = 0; s0 < N; s0++) {
+      if (!bin[s0] || lab[s0]) continue;
+      L++; let n = 0; const st = [s0]; lab[s0] = L;
+      while (st.length) { const p = st.pop(); n++; const x = p % w, y = (p / w) | 0;
+        if (x > 0 && bin[p - 1] && !lab[p - 1]) { lab[p - 1] = L; st.push(p - 1); } if (x < w - 1 && bin[p + 1] && !lab[p + 1]) { lab[p + 1] = L; st.push(p + 1); }
+        if (y > 0 && bin[p - w] && !lab[p - w]) { lab[p - w] = L; st.push(p - w); } if (y < h - 1 && bin[p + w] && !lab[p + w]) { lab[p + w] = L; st.push(p + w); } }
+      sizes.push(n);
+    }
+    let big = 0; for (let i = 1; i <= L; i++) if (sizes[i] > big) big = sizes[i];
+    const keep = new Uint8Array(N); let total = 0;
+    for (let i = 0; i < N; i++) if (lab[i] && sizes[lab[i]] >= Math.max(30, big * 0.01)) { keep[i] = 1; total++; }
+    // 閉処理(膨張→収縮): 暗い服など背景に近い部分の穴をふさぐ
+    const R = 5, tmp = new Uint8Array(N), dil = new Uint8Array(N), clo = new Uint8Array(N);
+    const sweep = (src, dst, isDil) => {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = isDil ? 0 : 1; for (let dx = -R; dx <= R; dx++) { const xx = x + dx; const a = xx < 0 || xx >= w ? (isDil ? 0 : 1) : src[y * w + xx]; if (isDil ? a : !a) { v = isDil ? 1 : 0; break; } } tmp[y * w + x] = v; }
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = isDil ? 0 : 1; for (let dy = -R; dy <= R; dy++) { const yy = y + dy; const a = yy < 0 || yy >= h ? (isDil ? 0 : 1) : tmp[yy * w + x]; if (isDil ? a : !a) { v = isDil ? 1 : 0; break; } } dst[y * w + x] = v; }
+    };
+    sweep(keep, dil, true); sweep(dil, clo, false);
+    const frac = total / N, ok = frac > 0.02 && frac < 0.75;
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const og = out.getContext('2d'); const im = og.createImageData(w, h);
+    for (let i = 0; i < N; i++) {
+      const k = i * 4; im.data[k] = d[k]; im.data[k + 1] = d[k + 1]; im.data[k + 2] = d[k + 2];
+      const a = keep[i] ? Math.max(soft[i], 0.85) : clo[i] ? 0.9 : soft[i] * (dil[i] ? 1 : 0);
+      im.data[k + 3] = Math.round(Math.min(1, a) * 255);
+    }
+    og.putImageData(im, 0, 0);
+    const sm = document.createElement('canvas'); sm.width = w; sm.height = h; const sg = sm.getContext('2d');
+    try { sg.filter = 'blur(0.8px)'; } catch (e) { /* ignore */ }
+    sg.drawImage(out, 0, 0); sg.filter = 'none';
+    const od = sg.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (od[(y * w + x) * 4 + 3] > 110) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
+    return { c: sm, bx: x0, by: y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1, ok, full: true, card: true };
+  }
+
   // ---- 描画ヘルパー ----
   // cut を「長辺 = size」に正規化して中心(cx,cy)に、rot(rad)・反転つきで描く
   function place(g, cut, cx, cy, size, rot, flip, byHeight) {
@@ -180,7 +235,7 @@
     gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); g.fillStyle = gr; g.fillRect(0, 0, W, W); g.restore();
   }
   // ---- ラプラシアンピラミッド・ブレンド(周波数帯ごとに境界の幅を変えて、継ぎ目なく溶かし合わせる) ----
-  const NB = 384;
+  let NB = 384;
   function toF(c) {
     const d = c.getContext('2d').getImageData(0, 0, NB, NB).data, f = new Float32Array(NB * NB * 4);
     for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; f[i] = d[i] / 255 * a; f[i + 1] = d[i + 1] / 255 * a; f[i + 2] = d[i + 2] / 255 * a; f[i + 3] = a; }
@@ -215,7 +270,7 @@
     const sc = (c) => { const [t, g] = mk(NB); g.drawImage(c, 0, 0, NB, NB); return t; };
     const A = sc(cA), B = sc(cB);
     const wide = (inv) => {
-      const [t, g] = mk(NB); try { g.filter = 'blur(' + (NB * 0.04) + 'px)'; } catch (e) { /* ignore */ } g.drawImage(maskC, 0, 0); g.filter = 'none';
+      const [t, g] = mk(NB); try { g.filter = 'blur(' + (NB * (maskC.__sharp ? 0.028 : 0.04)) + 'px)'; } catch (e) { /* ignore */ } g.drawImage(maskC, 0, 0); g.filter = 'none';
       if (inv) { const [u, ug] = mk(NB); ug.fillStyle = '#000'; ug.fillRect(0, 0, NB, NB); ug.globalCompositeOperation = 'destination-out'; ug.drawImage(t, 0, 0); return u; }
       return t;
     };
@@ -255,16 +310,30 @@
     const [m, g] = mk(NB); g.fillStyle = '#000';
     const e = (x, y, rx, ry, rot) => { g.beginPath(); g.ellipse(x, y, rx, ry, rot || 0, 0, 7); g.fill(); };
     if (kind === 'face') e(cx, cy - hh * 0.04, hh * 0.27, hh * 0.31);
+    else if (kind === 'head') e(cx, cy - hh * 0.5 + hh * 0.17, hh * 0.2, hh * 0.2);
     else if (kind === 'hair') { e(cx, cy - hh * 0.3, hh * 0.34, hh * 0.2); }
     else if (kind === 'half') g.fillRect(cx, 0, NB, NB);
-    else if (kind === 'top') g.fillRect(0, 0, NB, cy - hh * 0.04);
+    else if (kind === 'top' || kind === 'legs') {
+      const base = kind === 'top' ? cy - hh * 0.02 : cy + hh * 0.14, ph = rng() * 6, amp = hh * 0.03, tilt = (rng() - 0.5) * hh * 0.18;
+      g.beginPath(); g.moveTo(0, kind === 'top' ? 0 : NB); g.lineTo(0, base + tilt * -0.5);
+      for (let x = 0; x <= NB; x += 8) g.lineTo(x, base + tilt * (x / NB - 0.5) + Math.sin(x / NB * 9 + ph) * amp);
+      g.lineTo(NB, kind === 'top' ? 0 : NB); g.closePath(); g.fill();
+    }
     else if (kind === 'diag') { g.beginPath(); g.moveTo(cx - hh * 0.1, 0); g.lineTo(NB, 0); g.lineTo(NB, NB); g.lineTo(cx + hh * 0.3, NB); g.closePath(); g.fill(); }
     else { // patch: 有機的なまだら
       for (let i = 0; i < 4; i++) e(cx + (rng() - 0.5) * hh * 0.6, cy + (rng() - 0.5) * hh * 0.7, hh * (0.12 + rng() * 0.14), hh * (0.12 + rng() * 0.16), rng() * 3);
     }
+    m.__sharp = kind === 'head' || kind === 'top' || kind === 'legs';
     return m;
   }
 
+  // 指定した縦範囲(y0..y1)の不透明部分の重心x
+  function centroidX(c, y0, y1) {
+    const W = c.width, d = c.getContext('2d').getImageData(0, Math.max(0, y0 | 0), W, Math.max(1, (y1 - y0) | 0)).data;
+    let sx = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { sx += ((i / 4) % W); n++; }
+    return n ? sx / n : W / 2;
+  }
   // ---- 手続き的な装飾(タイプから: 翼/光輪/角/歯車/斬撃) ----
   function feather(g, len, w, c1, c2) {
     const gr = g.createLinearGradient(0, 0, len, 0); gr.addColorStop(0, c1); gr.addColorStop(1, c2);
@@ -324,7 +393,7 @@
    * returns { canvas, kind, label }
    */
   function compose(opts) {
-    const W = opts.W || 512, rng = opts.rng, pal = opts.pal, pal2 = opts.pal2 || pal;
+    const W = opts.W || 512; NB = W; const rng = opts.rng, pal = opts.pal, pal2 = opts.pal2 || pal;
     const info = classify(opts.A, opts.B);
     const baseC = info.base.cut, itemC = info.item.cut;
     const out = document.createElement('canvas'); out.width = out.height = W;
@@ -333,22 +402,33 @@
     const layer = document.createElement('canvas'); layer.width = layer.height = W;
     const lg = layer.getContext('2d'); lg.imageSmoothingQuality = 'high';
     const H = W * 0.78, cy0 = W * 0.52;
-    const deco = embellish(g, W, opts.types || [], pal, rng, W * 0.14, cy0, H);
+    const isCard = !!(baseC.card || itemC.card);
+    const deco = isCard ? {} : embellish(g, W, opts.types || [], pal, rng, W * 0.14, cy0, H);
     const topY = cy0 - H / 2;
     if (info.kind === 'chimera') {
-      const flip = rng() < 0.5, k = NB / W;
+      const flip = rng() < 0.5 && !(baseC.card && itemC.card), k = NB / W;
+      const fullBody = !!(baseC.card && itemC.card);
       const [nA] = mk(W); place(nA.getContext('2d'), baseC, W / 2, cy0, H, 0, false, true);
-      const [nB] = mk(W); place(nB.getContext('2d'), itemC, W / 2, cy0, H, 0, flip, true);
-      colorMatch(nB, nA, 0.6);
-      const recipes = ['face', 'half', 'diag', 'patch', 'top'];
+      const recipes = fullBody ? ['head', 'head', 'top', 'legs', 'half'] : ['face', 'half', 'diag', 'patch', 'top'];
       const recipe = recipes[Math.floor(rng() * recipes.length)];
-      const maskC = maskShape(recipe, rng, W / 2 * k, cy0 * k, H * k);
-      const bl = lapBlend(nA, nB, maskC, 5);
+      // 全身絵: 換装する部位の重心を揃えてから混ぜる(輪郭のズレによる二重写りを防ぐ)
+      let dx = 0, headX = W / 2;
+      const [t0] = mk(W); place(t0.getContext('2d'), itemC, W / 2, cy0, H, 0, false, true);
+      if (fullBody) {
+        const top = cy0 - H / 2;
+        const rng0 = recipe === 'head' ? [top, top + H * 0.3] : recipe === 'legs' ? [cy0 + H * 0.1, cy0 + H / 2] : [top, cy0];
+        const ca = centroidX(nA, rng0[0], rng0[1]), cb = centroidX(t0, rng0[0], rng0[1]);
+        dx = ca - cb; headX = ca;
+      }
+      const [nB] = mk(W); place(nB.getContext('2d'), itemC, W / 2 + dx, cy0, H, 0, flip, true);
+      colorMatch(nB, nA, fullBody ? 0.3 : 0.6);
+      const maskC = maskShape(recipe, rng, (fullBody ? headX : W / 2) * k, cy0 * k, H * k);
+      const bl = lapBlend(nA, nB, maskC, fullBody ? 3 : 5);
       lg.drawImage(bl, 0, 0, W, W);
       lg.globalCompositeOperation = 'source-atop';
       const cg = lg.createLinearGradient(0, 0, W, W); cg.addColorStop(0, pal[1]); cg.addColorStop(1, pal2[1]);
       lg.globalAlpha = 0.16; lg.fillStyle = cg; lg.fillRect(0, 0, W, W); lg.globalAlpha = 1; lg.globalCompositeOperation = 'source-over';
-      info.label = info.label + '(' + { face: '顔融合', half: '左右融合', diag: '斜め融合', patch: '部位まだら', top: '頭部融合' }[recipe] + ')';
+      info.label = info.label + '(' + { face: '顔融合', head: '頭部換装', legs: '下半身換装', half: '左右融合', diag: '斜め融合', patch: '部位まだら', top: '上半身換装' }[recipe] + ')';
     } else if (info.kind === 'hold') {
       const left = rng() < 0.5;
       const sg = left ? -1 : 1;
@@ -389,7 +469,7 @@
     }
     // 輪郭の発光(属性色) + 足元の影
     const glow = silhouette(layer, pal[0], 10);
-    g.save(); g.globalAlpha = 0.85; g.globalCompositeOperation = 'lighter'; g.drawImage(glow, 0, 0); g.restore();
+    g.save(); g.globalAlpha = isCard ? 0.25 : 0.85; g.globalCompositeOperation = 'lighter'; g.drawImage(glow, 0, 0); g.restore();
     const sh = g.createRadialGradient(W / 2, W * 0.86, 5, W / 2, W * 0.86, W * 0.3);
     sh.addColorStop(0, 'rgba(0,0,0,.55)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
     g.save(); g.translate(0, W * 0.86); g.scale(1, 0.22); g.translate(0, -W * 0.86); g.fillStyle = sh; g.beginPath(); g.arc(W / 2, W * 0.86, W * 0.3, 0, 7); g.fill(); g.restore();
@@ -404,5 +484,5 @@
     return { canvas: out, kind: info.kind, label: info.label };
   }
 
-  root.PadFusion = { segment, compose, classify };
+  root.PadFusion = { segment, segmentCard, compose, classify };
 })(typeof window !== 'undefined' ? window : globalThis);
