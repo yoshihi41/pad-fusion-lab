@@ -389,17 +389,24 @@
     }
     return artCache[id];
   }
+  const cutCache = new Map();
   async function buildFusion(r) {
     const used = [];
     const mk = async (p) => {
+      const ck = p.id;
+      if (cutCache.has(ck)) { const c = cutCache.get(ck); used.push(c.tag); return c.v; }
+      const out = await mk0(p); if (out) cutCache.set(ck, { v: out, tag: used[used.length - 1] }); return out;
+    };
+    const mk0 = async (p) => {
       const art = await loadArt(p.id), row = byId.get(p.id);
       let cut;
       if (art) { try { const bg = art.naturalWidth / art.naturalHeight > 1.7 && art.naturalWidth / art.naturalHeight < 2.1 ? await cardBg() : null; cut = bg ? PadFusion.segmentCard(art, bg) : PadFusion.segment(art, 0, 0, art.naturalWidth, art.naturalHeight); if (cut.ok) used.push('全身'); else { cut = null; artState[p.id] = 'bad'; } } catch (e) { cut = null; artState[p.id] = 'bad'; } }
       if (!cut) { const ic = await cardIcon(p.id); if (!ic) return null; cut = PadFusion.segment(ic.img, ic.sx, ic.sy); used.push('アイコン'); }
       return { cut, name: p.name + ' ' + (row[2] || ''), weapon: !!(row[15] & 8) };
     };
-    const [A, B] = await Promise.all([mk(r.parents[0]), mk(r.parents[1])]);
+    let [A, B] = await Promise.all([mk(r.parents[0]), mk(r.parents[1])]);
     if (!A || !B) return null;
+    if (state.flip) [A, B] = [B, A];   // 土台(ベース)を入れ替えた逆パターン
     const m = PALETTE[r.attrs[0]] || PALETTE[0], sc = PALETTE[r.attrs[1] >= 0 ? r.attrs[1] : r.attrs[0]] || PALETTE[0];
     const res = PadFusion.compose({ W: 512, pal: m, pal2: sc, types: r.types, rng: E.makeRng('fusion' + r.seed), A, B });
     res.canvas.dataset.label = res.label; res.canvas.dataset.src = used.join('/');
@@ -667,6 +674,7 @@
     h += '<div class="share">' +
       '<button class="btn btn-x" data-act="x" type="button">𝕏 でポスト</button>' +
       '<button class="btn btn-sub" data-act="again" type="button">🔁 別パターン</button>' +
+      '<button class="btn btn-sub" data-act="flip" type="button">⇄ 逆合成(土台を入替)</button>' +
       '<button class="btn btn-pink" data-act="ai" type="button">🎨 AI画像を(再)生成</button>' +
       '<button class="btn btn-green" data-act="png" type="button">🖼 画像を保存</button>' +
       '<button class="btn btn-pink" data-act="copy" type="button">📋 テキストコピー</button>' +
@@ -736,7 +744,7 @@
     stage.querySelectorAll('[data-art]').forEach((inp) => inp.addEventListener('change', () => {
       const f = inp.files && inp.files[0]; if (!f) return;
       const u = URL.createObjectURL(f);
-      loadImg(u, false).then((im) => { if (!im) { toast('画像を読み込めませんでした'); return; } userArt[r.parents[+inp.dataset.art].id] = im; toast('全身画像を設定しました'); runFusion(r); });
+      loadImg(u, false).then((im) => { if (!im) { cutCache.clear(); toast('画像を読み込めませんでした'); return; } userArt[r.parents[+inp.dataset.art].id] = im; toast('全身画像を設定しました'); runFusion(r); });
     }));
     stage.querySelectorAll('[data-seg] button').forEach((b) => b.addEventListener('click', () => {
       const k = b.parentNode.dataset.seg; state[k] = b.dataset.v;
@@ -765,6 +773,8 @@
       state.aiTried = true; showMode('ai'); startAi(r);
     } else if (a === 'ai-free') {
       state.aiTried = true; showMode('ai'); startAi(r, 'pollinations');
+    } else if (a === 'flip') {
+      state.flip = !state.flip; runFusion(r);
     } else if (a === 'copy') {
       const p = postOf(r);
       copy(p.text + (p.url ? '\n' + p.url : ''), 'コピーしました');
@@ -775,9 +785,9 @@
       const inp = $('[data-arturl]'), who = $('[data-arturl-who]'); const u = inp && inp.value.trim(); if (!u) return;
       loadImg(u, true).then((im) => {
         if (!im) { toast('読み込めませんでした(画像のURLか、他サイトからの読み込み許可が必要です)'); return; }
-        userArt[r.parents[+who.value].id] = im; toast('全身画像を設定しました'); runFusion(r);
+        userArt[r.parents[+who.value].id] = im; cutCache.clear(); toast('全身画像を設定しました'); runFusion(r);
       });
-    } else if (a === 'artclear') { r.parents.forEach((p) => { delete userArt[p.id]; }); runFusion(r); } else if (a === 'png') savePng(r);
+    } else if (a === 'artclear') { r.parents.forEach((p) => { delete userArt[p.id]; }); cutCache.clear(); runFusion(r); } else if (a === 'png') savePng(r);
   }
   function copy(text, msg) {
     const done = () => toast(msg);
@@ -892,7 +902,7 @@
   function fuse(animate, variant) {
     if (!(state.A && state.B)) return;
     const r = E.generate(state.A, state.B, variant || 0, META, ENV);
-    state.variant = r.variant;
+    state.variant = r.variant; state.flip = false;
     show(r, animate);
     pushHistory(r);
     try { history.replaceState(null, '', '?a=' + state.A[0] + '&b=' + state.B[0] + '&v=' + r.variant); } catch (e) { /* file:// など */ }
